@@ -28,6 +28,23 @@ final class PiSessions: ObservableObject {
 
   // Keyed by conversation; one bot speaks at a time, even in a group.
   @Published private(set) var runs: [UUID: Run] = [:]
+  // Core path: several bots may run in one conversation at once, so runs key by
+  // (conversation, core run number). `runs` above exposes the newest active run
+  // per conversation, which is all the views read.
+  private var coreRuns: [UUID: [Int: Run]] = [:]
+
+  /// The single-core-process path is the default; use_core false keeps the
+  /// one-pi-process-per-chat runtime untouched.
+  var useCore: Bool {
+    UserDefaults.standard.object(forKey: "use_core") == nil
+      || UserDefaults.standard.bool(forKey: "use_core")
+  }
+
+  private init() {
+    CoreClient.shared.onEvent = { [weak self] event in
+      self?.receiveCore(event)
+    }
+  }
   // Conversation -> bot -> process. A group keeps one process per member.
   private var processes: [UUID: [UUID: PiRPC]] = [:]
   // Turns waiting for a busy chat, run in order when its current run ends.
@@ -47,6 +64,11 @@ final class PiSessions: ObservableObject {
   func isRunning(conversationID: UUID) -> Bool { runs[conversationID] != nil }
   func stopAll() { for id in Array(processes.keys) { stopConversation(id) } }
   func stopConversation(_ id: UUID) {
+    if useCore {
+      CoreClient.shared.stop(thread: id)
+      finishCoreRuns(id, status: .stopped)
+      return
+    }
     inbox[id] = nil
     processes.removeValue(forKey: id)?.values.forEach { $0.stop() }
     finish(id, status: .stopped)
@@ -69,6 +91,19 @@ final class PiSessions: ObservableObject {
   ) async {
     let store = ConversationStore.shared
     let text = text?.trimmingCharacters(in: .whitespacesAndNewlines)
+    if useCore {
+      guard text?.isEmpty != true, let conversation = store.conversation(id: conversationID),
+        let text
+      else { return }
+      store.appendMessage(
+        to: conversationID, message: StoredMessage(role: .user, content: text, botID: sender))
+      let speakers = speakers ?? Self.mentioned(in: text, conversation)
+      CoreClient.shared.send(
+        thread: conversationID, members: conversation.memberIDs,
+        cwd: conversation.workingDirectory)
+      CoreClient.shared.post(thread: conversationID, text: text, author: sender, wake: speakers)
+      return
+    }
     guard text?.isEmpty != true, !isRunning(conversationID: conversationID),
       let conversation = store.conversation(id: conversationID)
     else { return }
@@ -280,6 +315,71 @@ final class PiSessions: ObservableObject {
         }
       }
     default: break
+    }
+  }
+
+  // MARK: core path
+
+  /// Newest active core run per conversation exposed through `runs` for the views.
+  private func reflectCoreRuns(_ id: UUID) {
+    let active = coreRuns[id] ?? [:]
+    if let newest = active.sorted(by: { $0.key < $1.key }).last {
+      runs[id] = newest.value
+    } else {
+      runs.removeValue(forKey: id)
+    }
+  }
+
+  private func finishCoreRuns(_ id: UUID, status: MessageStatus, failure: String? = nil) {
+    let active = coreRuns.removeValue(forKey: id) ?? [:]
+    for run in active.values {
+      ConversationStore.shared.updateMessage(
+        conversationID: id, messageID: run.messageID, content: run.text,
+        status: status, failure: failure ?? run.failure)
+    }
+    if !active.isEmpty { ConversationStore.shared.persistNow() }
+    reflectCoreRuns(id)
+  }
+
+  private func receiveCore(_ event: CoreEvent) {
+    switch event.kind {
+    case .runStart:
+      guard let id = event.thread, let runIndex = event.run, let bot = event.bot else { return }
+      let response = StoredMessage(role: .assistant, content: "", botID: bot, status: .streaming)
+      coreRuns[id, default: [:]][runIndex] = Run(messageID: response.id, botID: bot)
+      ConversationStore.shared.appendMessage(to: id, message: response)
+      reflectCoreRuns(id)
+    case .delta:
+      guard let id = event.thread, let runIndex = event.run, let delta = event.text else { return }
+      coreRuns[id]?[runIndex]?.text += delta
+      if let run = coreRuns[id]?[runIndex] {
+        ConversationStore.shared.updateMessage(
+          conversationID: id, messageID: run.messageID, content: run.text)
+      }
+      reflectCoreRuns(id)
+    case .runEnd:
+      guard let id = event.thread, let runIndex = event.run else { return }
+      guard let run = coreRuns[id]?.removeValue(forKey: runIndex) else { return }
+      let failure = event.error ?? run.failure
+      ConversationStore.shared.updateMessage(
+        conversationID: id, messageID: run.messageID,
+        content: event.text?.isEmpty == false ? event.text! : run.text,
+        status: failure == nil ? .completed : .failed, failure: failure)
+      ConversationStore.shared.persistNow()
+      reflectCoreRuns(id)
+    case .idle:
+      guard let id = event.thread else { return }
+      reflectCoreRuns(id)
+    case .died:
+      for id in coreRuns.keys {
+        finishCoreRuns(id, status: .failed, failure: event.message)
+      }
+    case .error:
+      if let id = event.thread {
+        finishCoreRuns(id, status: .failed, failure: event.message)
+      }
+    case .ready, .tool, .message:
+      break
     }
   }
 }
