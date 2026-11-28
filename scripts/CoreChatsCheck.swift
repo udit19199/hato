@@ -50,6 +50,30 @@ struct CoreChatsCheck {
         systemPrompt: "You are Worker. Always reply in exactly five words, nothing else.",
         execution: fast))
 
+    // 0. A broken core link must surface in the chat, not vanish: sending with the
+    // override pointed at a path that does not exist fails one assistant reply.
+    CoreClient.coreDirectoryOverride = base.appendingPathComponent("no-such-core", isDirectory: true)
+    let broken = store.createConversation(bot: BotLibrary.shared.bot(id: helperID)!)
+    await PiSessions.shared.sendMessage(conversationID: broken.id, text: "hello")
+    var brokenWait = 0
+    while brokenWait < 100 {
+      if let last = store.conversation(id: broken.id)?.messages.last,
+        last.role == .assistant, last.status == .failed
+      { break }
+      try await Task.sleep(nanoseconds: 100_000_000)
+      brokenWait += 1
+    }
+    let brokenReply = store.conversation(id: broken.id)?.messages.last
+    let brokenCount = store.conversation(id: broken.id)?.messages.filter {
+      $0.role == .assistant && $0.status == .failed
+    }.count ?? 0
+    check(
+      "a missing core produces one failed assistant message that mentions the core",
+      brokenReply?.status == .failed && brokenCount == 1
+        && (brokenReply?.failure?.localizedStandardContains("core") ?? false),
+      "\(brokenReply?.failure ?? "no failure") (failed replies: \(brokenCount))")
+    CoreClient.coreDirectoryOverride = nil
+
     // 1. One-bot chat: a non-empty reply streamed through the core.
     let solo = store.createConversation(bot: BotLibrary.shared.bot(id: helperID)!)
     await PiSessions.shared.sendMessage(
@@ -97,13 +121,14 @@ struct CoreChatsCheck {
       "only one node child process exists for both chats", children.count == 1,
       "count: \(children.count)")
 
-    // 4. stopAll leaves nothing running.
+    // 4. stopAll leaves nothing running. Measured before it: stopAll shuts the
+    // server down, so afterwards there is no process left to measure.
+    let rss = nodeChildren().first?.1 ?? 0
+    print("node core RSS before stopAll: \(rss) KB (\(rss / 1024) MB)")
     PiSessions.shared.stopAll()
     try await Task.sleep(nanoseconds: 500_000_000)
     check("after stopAll, no run is left", PiSessions.shared.runs.isEmpty, "runs: \(PiSessions.shared.runs.count)")
 
-    let rss = nodeChildren().first?.1 ?? 0
-    print("node core RSS at end: \(rss) KB (\(rss / 1024) MB)")
     CoreClient.shared.shutdown()
     // A surviving server inherits this process's output pipe and would hold it
     // open forever; give the shutdown op a moment, then end anything left.

@@ -146,7 +146,15 @@ function handle(op: Record<string, unknown>): void {
       const thread = String(op.thread);
       const members = ((op.members as string[]) ?? []).map((key) => keyToName.get(key) ?? key);
       threadMembers.set(thread, (op.members as string[]) ?? []);
-      requireCore().configureThread(thread, { members, cwd: op.cwd ? String(op.cwd) : undefined });
+      // Workspace skills arrive per bot key as absolute paths; the core keys
+      // its bots by name.
+      const skills: Record<string, string[]> = {};
+      for (const [key, paths] of Object.entries((op.skills as Record<string, string[]>) ?? {})) {
+        skills[keyToName.get(key) ?? key] = paths;
+      }
+      requireCore().configureThread(thread, {
+        members, cwd: op.cwd ? String(op.cwd) : undefined, skills,
+      });
       break;
     }
     case "post": {

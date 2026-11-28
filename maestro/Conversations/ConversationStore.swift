@@ -180,6 +180,8 @@ final class ConversationStore: ObservableObject {
 
   func deleteConversation(_ id: UUID) {
     PiSessions.shared.stopConversation(id)
+    // The core keeps per-thread state and sessions; deletion forgets both.
+    if PiSessions.shared.useCore { CoreClient.shared.drop(thread: id) }
     conversations.removeAll { $0.id == id }
     if selectedConversationID == id {
       selectedConversationID = nil

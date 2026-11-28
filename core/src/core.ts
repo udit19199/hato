@@ -95,6 +95,10 @@ type ThreadState = {
   // run in. Unset keeps the bench behaviour (every bot is reachable).
   members?: string[];
   cwd?: string;
+  // Extra skill paths per bot, resolved against the thread's folder by the
+  // caller (workspace skills in the app). Merged with the bot's own skills
+  // when a session starts.
+  skills?: Record<string, string[]>;
 };
 
 export type CoreEvent =
@@ -163,10 +167,11 @@ export class Core {
 
   // Declare a conversation's members and working folder. Mentions only wake members,
   // and sessions run in cwd. A thread never configured keeps every bot reachable.
-  configureThread(id: string, config: { members: string[]; cwd?: string }): void {
+  configureThread(id: string, config: { members: string[]; cwd?: string; skills?: Record<string, string[]> }): void {
     const t = this.thread(id);
     t.members = config.members;
     t.cwd = config.cwd;
+    t.skills = config.skills;
   }
 
   // Replace the bot list at runtime. Sessions of bots whose definition changed or
@@ -523,7 +528,7 @@ export class Core {
       cwd,
       agentDir,
       extensionFactories: factories as never[],
-      additionalSkillPaths: bot.skills ?? [],
+      additionalSkillPaths: [...(bot.skills ?? []), ...(t.skills?.[botId] ?? [])],
       noSkills: !(bot.skills && bot.skills.length > 0),
       noContextFiles: true,
       noPromptTemplates: true,

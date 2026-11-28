@@ -27,8 +27,12 @@ struct CoreEvent {
 final class CoreClient {
   static let shared = CoreClient()
 
+  // The isolated check points this at a broken path to exercise startup errors.
+  nonisolated(unsafe) static var coreDirectoryOverride: URL?
+
   static var coreDirectory: URL {
-    PiRPC.directory.deletingLastPathComponent().appendingPathComponent("core", isDirectory: true)
+    coreDirectoryOverride
+      ?? PiRPC.directory.deletingLastPathComponent().appendingPathComponent("core", isDirectory: true)
   }
 
   var onEvent: ((CoreEvent) -> Void)?
@@ -194,14 +198,17 @@ final class CoreClient {
     botsSent = true
   }
 
-  func send(thread id: UUID, members: [UUID], cwd: String?) {
+  func send(thread id: UUID, members: [UUID], cwd: String?, skills: [UUID: [String]] = [:]) {
     var op: [String: Any] = ["op": "thread", "thread": id.uuidString, "members": members.map(\.uuidString)]
     if let cwd { op["cwd"] = cwd }
+    if !skills.isEmpty {
+      op["skills"] = Dictionary(uniqueKeysWithValues: skills.map { ($0.key.uuidString, $0.value) })
+    }
     do {
       try ensureRunning()
       threadConfigs[id.uuidString] = op
       write(op)
-    } catch { reportError(error) }
+    } catch { reportError(error, thread: id) }
   }
 
   func post(thread id: UUID, text: String, author: UUID?, wake: [UUID]) {
@@ -212,7 +219,7 @@ final class CoreClient {
       ]
       if let author { op["author"] = author.uuidString }
       write(op)
-    } catch { reportError(error) }
+    } catch { reportError(error, thread: id) }
   }
 
   func stop(thread id: UUID) {
@@ -231,9 +238,9 @@ final class CoreClient {
     write(["op": "shutdown"])
   }
 
-  private func reportError(_ error: Error) {
+  private func reportError(_ error: Error, thread: UUID?) {
     onEvent?(CoreEvent(
-      kind: .error, thread: nil, run: nil, bot: nil, text: nil, error: error.localizedDescription,
+      kind: .error, thread: thread, run: nil, bot: nil, text: nil, error: error.localizedDescription,
       toolName: nil, toolMs: nil, toolIsError: false, message: error.localizedDescription))
   }
 }

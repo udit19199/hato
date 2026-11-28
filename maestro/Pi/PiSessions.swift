@@ -62,7 +62,14 @@ final class PiSessions: ObservableObject {
     return approval
   }
   func isRunning(conversationID: UUID) -> Bool { runs[conversationID] != nil }
-  func stopAll() { for id in Array(processes.keys) { stopConversation(id) } }
+  func stopAll() {
+    if useCore {
+      for id in Array(coreRuns.keys) { stopConversation(id) }
+      CoreClient.shared.shutdown()
+      return
+    }
+    for id in Array(processes.keys) { stopConversation(id) }
+  }
   func stopConversation(_ id: UUID) {
     if useCore {
       CoreClient.shared.stop(thread: id)
@@ -98,9 +105,20 @@ final class PiSessions: ObservableObject {
       store.appendMessage(
         to: conversationID, message: StoredMessage(role: .user, content: text, botID: sender))
       let speakers = speakers ?? Self.mentioned(in: text, conversation)
+      // Workspace skills resolve against the conversation's folder, so they are
+      // per thread; machine and bundled skills already went with the bots op.
+      var threadSkills: [UUID: [String]] = [:]
+      for member in conversation.memberIDs {
+        guard let bot = BotLibrary.shared.bot(id: member) else { continue }
+        let paths = bot.skills.compactMap { source -> String? in
+          guard case .workspace = source else { return nil }
+          return source.resolve(botID: bot.id, workspaceRoot: conversation.workingDirectory)
+        }
+        if !paths.isEmpty { threadSkills[member] = paths }
+      }
       CoreClient.shared.send(
         thread: conversationID, members: conversation.memberIDs,
-        cwd: conversation.workingDirectory)
+        cwd: conversation.workingDirectory, skills: threadSkills)
       CoreClient.shared.post(thread: conversationID, text: text, author: sender, wake: speakers)
       return
     }
@@ -375,8 +393,23 @@ final class PiSessions: ObservableObject {
         finishCoreRuns(id, status: .failed, failure: event.message)
       }
     case .error:
-      if let id = event.thread {
+      guard let id = event.thread else { return }
+      if coreRuns[id]?.isEmpty == false {
         finishCoreRuns(id, status: .failed, failure: event.message)
+      } else if let conversation = ConversationStore.shared.conversation(id: id) {
+        // Nothing is running: a failed start (no core symlink, node missing)
+        // would otherwise be invisible, so it becomes a failed reply in the chat.
+        // send and post each report the same failure; only the first appends.
+        let failure = event.message ?? event.error ?? "The core could not be reached."
+        if let last = conversation.messages.last,
+          last.role == .assistant, last.status == .failed, last.failure == failure
+        { return }
+        ConversationStore.shared.appendMessage(
+          to: id,
+          message: StoredMessage(
+            role: .assistant, content: "", botID: conversation.botID,
+            status: .failed, failure: failure))
+        ConversationStore.shared.persistNow()
       }
     case .ready, .tool, .message:
       break

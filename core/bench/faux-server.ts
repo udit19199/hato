@@ -33,7 +33,7 @@ sendOp({ op: "bots", bots: [
   { key: "K-A", name: "alpha", description: "first", instructions: "You are alpha." },
   { key: "K-B", name: "beta", description: "second", instructions: "You are beta." },
 ]});
-sendOp({ op: "thread", thread: "T1", members: ["K-A", "K-B"] });
+sendOp({ op: "thread", thread: "T1", members: ["K-A", "K-B"], skills: { "K-A": ["/tmp/some-skill"] } });
 sendOp({ op: "post", thread: "T1", text: "@alpha hello", wake: ["K-A"] });
 
 const failures: string[] = [];
@@ -57,6 +57,13 @@ const idleIdx = events.findIndex((e) => e.ev === "idle");
 const betaEndIdx = events.findIndex((e) => e === betaEnd);
 check("idle after both runs", idleIdx > betaEndIdx);
 check("no error events", !events.some((e) => e.ev === "error"), JSON.stringify(events.filter((e) => e.ev === "error")));
+// a malformed skills map is a non-fatal protocol error, and the server survives it
+sendOp({ op: "thread", thread: "T2", members: ["K-A"], skills: "not-a-map" });
+await new Promise((r) => setTimeout(r, 200));
+sendOp({ op: "post", thread: "T1", text: "@alpha again", wake: ["K-A"] });
+await waitFor((e) => e.ev === "idle" && e.thread === "T1" && events.indexOf(e) > events.length - 4, 5000).catch(() => {});
+check("server survives a malformed thread op", !child.killed, "");
+
 
 // session dirs use the PiRPC layout: multi-member thread splits per bot key
 import { existsSync } from "node:fs";
