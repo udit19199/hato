@@ -41,6 +41,8 @@ export type TurnUsage = {
 };
 
 export type RunMetrics = {
+  // Position in core.runs; events key runs by it.
+  index: number;
   bot: string;
   threadId: string;
   startMs: number;
@@ -89,12 +91,28 @@ type ThreadState = {
   hops: number;
   waiters: (() => void)[];
   bots: Map<string, BotThreadState>;
+  // Set by configureThread: the bots of this conversation and the folder sessions
+  // run in. Unset keeps the bench behaviour (every bot is reachable).
+  members?: string[];
+  cwd?: string;
 };
 
 export type CoreEvent =
-  | { kind: "delta"; bot: string; text: string }
-  | { kind: "tool"; bot: string; name: string; ms?: number; isError?: boolean }
-  | { kind: "message"; author: string; text: string };
+  | { kind: "delta"; thread: string; bot: string; run: number; text: string }
+  | { kind: "tool"; thread: string; bot: string; run: number; name: string; ms?: number; isError?: boolean }
+  | { kind: "message"; thread: string; author: string; text: string }
+  | { kind: "run_start"; thread: string; bot: string; run: number }
+  | {
+      kind: "run_end";
+      thread: string;
+      bot: string;
+      run: number;
+      text?: string;
+      error?: string;
+      turns: number;
+      usage: { input: number; output: number; cacheRead: number; cacheWrite: number };
+    }
+  | { kind: "idle"; thread: string };
 
 export type CoreOptions = {
   runtime: ModelRuntime;
@@ -104,12 +122,15 @@ export type CoreOptions = {
   mcpServers?: Record<string, McpServerConfig>;
   mcpExposure?: "direct" | "codemode" | "hybrid";
   onEvent?: (e: CoreEvent) => void;
+  // When given, bot sessions are file-backed in this directory and resumed across
+  // restarts. Benches omit it and stay in memory.
+  sessionDir?: (threadId: string, botId: string) => string;
 };
 
 export class Core {
   readonly runtime: ModelRuntime;
   readonly model: Model<any>;
-  readonly bots: Map<string, Bot>;
+  bots: Map<string, Bot>;
   readonly runDir: string;
   readonly threads = new Map<string, ThreadState>();
   readonly runs: RunMetrics[] = [];
@@ -140,6 +161,55 @@ export class Core {
     return t;
   }
 
+  // Declare a conversation's members and working folder. Mentions only wake members,
+  // and sessions run in cwd. A thread never configured keeps every bot reachable.
+  configureThread(id: string, config: { members: string[]; cwd?: string }): void {
+    const t = this.thread(id);
+    t.members = config.members;
+    t.cwd = config.cwd;
+  }
+
+  // Replace the bot list at runtime. Sessions of bots whose definition changed or
+  // was removed are disposed; the next message starts one with the new definition.
+  // Persisted history is untouched: resuming reads the session directory again.
+  setBots(bots: Bot[]): void {
+    const next = new Map(bots.map((b) => [b.id, b]));
+    const signature = (b: Bot) => JSON.stringify([b.description, b.tools ?? null, b.mcp, b.instructions, b.model ?? null, b.skills ?? null]);
+    const dropped = new Set<string>();
+    for (const [id, old] of this.bots) {
+      const replacement = next.get(id);
+      if (!replacement || signature(replacement) !== signature(old)) dropped.add(id);
+    }
+    this.bots = next;
+    for (const t of this.threads.values()) {
+      for (const id of dropped) {
+        const st = t.bots.get(id);
+        if (st?.session) {
+          st.session.dispose();
+          t.bots.delete(id);
+        }
+      }
+    }
+  }
+
+  // Abort the thread's running bots; queued work ends when the current run does.
+  stop(threadId: string): void {
+    const t = this.threads.get(threadId);
+    for (const st of t?.bots.values() ?? []) {
+      void st.session?.abort();
+    }
+  }
+
+  // Dispose the thread's sessions and forget its state entirely.
+  drop(threadId: string): void {
+    const t = this.threads.get(threadId);
+    if (!t) return;
+    for (const st of t.bots.values()) {
+      st.session?.dispose();
+    }
+    this.threads.delete(threadId);
+  }
+
   // Append a message and wake the bots it addresses. Returns the message seq.
   post(
     threadId: string,
@@ -150,16 +220,21 @@ export class Core {
     const t = this.thread(threadId);
     const msg: ThreadMessage = { seq: ++t.lastSeq, author, text, at: Date.now() };
     t.messages.push(msg);
-    this.opts.onEvent?.({ kind: "message", author, text });
+    this.opts.onEvent?.({ kind: "message", thread: threadId, author, text });
     let targets: string[];
     if (opts.wake) {
       targets = opts.wake;
     } else if (opts.noMentions) {
       targets = [];
     } else {
-      targets = [...this.bots.keys()].filter(
-        (id) => id !== author && new RegExp(`@${id}\\b`, "i").test(text),
-      );
+      // Same word rule as the app's mentionRange: no letter, number or underscore
+      // directly before the @ or after the name, so names with spaces or dots work.
+      const pool = t.members ?? [...this.bots.keys()];
+      targets = pool.filter((id) => {
+        if (id === author || !this.bots.has(id)) return false;
+        const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        return new RegExp(`(?<![A-Za-z0-9_])@${escaped}(?![A-Za-z0-9_])`, "i").test(text);
+      });
       // Mentions in a bot's own messages are hand-offs and count against the hop
       // limit; over it, nobody is woken. User mentions are free.
       if (author !== "user" && targets.length > 0) {
@@ -217,13 +292,40 @@ export class Core {
         if (!st.pendingWake) break;
       }
     } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
       const run = st.currentRun;
-      if (run) run.error = err instanceof Error ? err.message : String(err);
+      if (run) {
+        run.error = message;
+      } else {
+        // Session creation itself failed (unknown bot model, MCP server down):
+        // no run exists yet, so record one with the error for the app to show.
+        const failed: RunMetrics = {
+          index: this.runs.length,
+          bot: botId,
+          threadId: t.id,
+          startMs: Date.now(),
+          endMs: Date.now(),
+          modelMs: 0,
+          turns: 0,
+          usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          turnUsage: [],
+          tools: [],
+          prompt: "",
+          error: message,
+        };
+        this.runs.push(failed);
+        this.opts.onEvent?.({ kind: "run_start", thread: t.id, bot: botId, run: failed.index });
+        this.opts.onEvent?.({
+          kind: "run_end", thread: t.id, bot: botId, run: failed.index,
+          error: message, turns: 0, usage: failed.usage,
+        });
+      }
     } finally {
       st.currentRun = undefined;
       st.phase = "idle";
       t.busy--;
       if (t.busy === 0) {
+        this.opts.onEvent?.({ kind: "idle", thread: t.id });
         const waiters = t.waiters.splice(0);
         for (const resolve of waiters) resolve();
       }
@@ -238,6 +340,7 @@ export class Core {
     prompt: string,
   ): Promise<void> {
     const run: RunMetrics = {
+      index: this.runs.length,
       bot: botId,
       threadId: t.id,
       startMs: Date.now(),
@@ -249,6 +352,7 @@ export class Core {
       prompt,
     };
     this.runs.push(run);
+    this.opts.onEvent?.({ kind: "run_start", thread: t.id, bot: botId, run: run.index });
     st.currentRun = run;
     st.toolOrder = new Map();
     st.failedSigs = new Map();
@@ -278,6 +382,16 @@ export class Core {
       }
     }
     if (st.guardAbort) run.error = "stopped after 3 turns of only failed tool calls";
+    this.opts.onEvent?.({
+      kind: "run_end",
+      thread: t.id,
+      bot: botId,
+      run: run.index,
+      text: run.finalText,
+      error: run.error,
+      turns: run.turns,
+      usage: run.usage,
+    });
   }
 
   private async getSession(t: ThreadState, st: BotThreadState, botId: string): Promise<AgentSession> {
@@ -292,7 +406,14 @@ export class Core {
     const bot = this.bots.get(botId);
     if (!bot) throw new Error(`unknown bot: ${botId}`);
     const st = this.botState(t, botId);
-    const cwd = this.runDir;
+    let model = this.model;
+    if (bot.model) {
+      const [provider, ...rest] = bot.model.split("/");
+      const resolved = provider && rest.length ? this.runtime.getModel(provider, rest.join("/")) : undefined;
+      if (!resolved) throw new Error(`bot ${botId}: unknown model "${bot.model}"`);
+      model = resolved;
+    }
+    const cwd = t.cwd ?? this.runDir;
     const agentDir = join(this.runDir, "agent");
     mkdirSync(agentDir, { recursive: true });
 
@@ -317,7 +438,10 @@ export class Core {
         }
       });
       pi.on("before_agent_start", (e) => {
-        const others = [...this.bots.values()].filter((b) => b.id !== botId);
+        const others = (t.members ?? [...this.bots.keys()])
+          .filter((id) => id !== botId)
+          .map((id) => this.bots.get(id))
+          .filter((b): b is Bot => b !== undefined);
         let instructions = bot.instructions;
         if (others.length > 0) {
           instructions +=
@@ -399,7 +523,8 @@ export class Core {
       cwd,
       agentDir,
       extensionFactories: factories as never[],
-      noSkills: true,
+      additionalSkillPaths: bot.skills ?? [],
+      noSkills: !(bot.skills && bot.skills.length > 0),
       noContextFiles: true,
       noPromptTemplates: true,
     });
@@ -424,25 +549,30 @@ export class Core {
         return n;
       },
     };
-    const customTools = createTools(bot.tools, host);
+    const customTools = createTools(bot.tools ?? [], host);
 
     // Built-in tools pi activates by default; a bot keeps the ones it lists.
+    // undefined means pi's own defaults (the app case), [] means none.
     const BUILT_INS = ["read", "bash", "edit", "write", "ls", "grep", "find", "powershell"];
-    const toolSelection = mcpServerNames.length > 0
-      // An empty allowlist disables MCP tools too, so MCP bots use a denylist instead.
-      ? { excludeTools: BUILT_INS.filter((name) => !bot.tools.includes(name)) }
-      : { tools: bot.tools };
+    const toolSelection = bot.tools === undefined
+      ? {}
+      : mcpServerNames.length > 0
+        // An empty allowlist disables MCP tools too, so MCP bots use a denylist instead.
+        ? { excludeTools: BUILT_INS.filter((name) => !(bot.tools ?? []).includes(name)) }
+        : { tools: bot.tools };
 
     const { session } = await createAgentSession({
       cwd,
       agentDir,
-      model: this.model,
+      model,
       thinkingLevel: "off",
       modelRuntime: this.runtime,
       resourceLoader,
       ...toolSelection,
       customTools,
-      sessionManager: SessionManager.inMemory(cwd),
+      sessionManager: this.opts.sessionDir
+        ? SessionManager.continueRecent(cwd, this.opts.sessionDir(t.id, botId))
+        : SessionManager.inMemory(cwd),
       settingsManager: SettingsManager.inMemory({ compaction: { enabled: false } }),
     });
     sessionHolder.session = session;
@@ -459,7 +589,7 @@ export class Core {
       if (ev.type === "message_update") {
         const streamEv = (ev as { assistantMessageEvent?: { type: string; delta?: string } }).assistantMessageEvent;
         if (streamEv?.type === "text_delta" && streamEv.delta) {
-          this.opts.onEvent?.({ kind: "delta", bot: botId, text: streamEv.delta });
+          this.opts.onEvent?.({ kind: "delta", thread: t.id, bot: botId, run: run.index, text: streamEv.delta });
         }
       } else if (ev.type === "tool_execution_start") {
         const rec: ToolCallMetrics = { name: ev.toolName, args: ev.args, at: Date.now() };
@@ -484,7 +614,7 @@ export class Core {
             }
             st.turnFailures++;
           }
-          this.opts.onEvent?.({ kind: "tool", bot: botId, name: ev.toolName, ms: ev.durationMs, isError: ev.isError });
+          this.opts.onEvent?.({ kind: "tool", thread: t.id, bot: botId, run: run.index, name: ev.toolName, ms: ev.durationMs, isError: ev.isError });
         }
       } else if (ev.type === "turn_start") {
         st.turnCalls = 0;

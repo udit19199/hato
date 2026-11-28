@@ -261,6 +261,75 @@ const dirF = mkdtempSync(join(tmpdir(), "maestro-faux-f-"));
   coreF.dispose();
 }
 
+
+// --- members / per-bot model / setBots / stop (app core features) ---
+{
+  const dirM = mkdtempSync(join(tmpdir(), "maestro-faux-members-"));
+  const fauxM = fauxProvider({ provider: "faux", models: [{ id: "m", contextWindow: 10_000_000 }, { id: "m2", contextWindow: 10_000_000 }], tokensPerSecond: 1e9 });
+  const runtimeM = await ModelRuntime.create({ modelsPath: null, authPath: join(dirM, "auth.json"), allowModelNetwork: false });
+  runtimeM.registerNativeProvider(fauxM.provider);
+  await runtimeM.setRuntimeApiKey("faux", "k");
+  const modelM = runtimeM.getModel("faux", "m");
+  if (!modelM) throw new Error("faux model missing");
+  fauxM.appendResponses(Array.from({ length: 100 }, () => () => fauxAssistantMessage(fauxText("ok"))));
+  const mk = (id: string, extra?: Partial<Bot>): Bot => ({ id, description: `${id} bot`, tools: [], mcp: {}, instructions: `You are ${id}.`, ...extra });
+  const coreM = new Core({ runtime: runtimeM, model: modelM, runDir: dirM, bots: [mk("alpha"), mk("beta"), mk("gamma", { model: "faux/m2" }), mk("badmodel", { model: "faux/nope" })] });
+
+  // members limit mentions: beta is not a member of tm, so @beta wakes nobody
+  coreM.configureThread("tm", { members: ["alpha"] });
+  coreM.post("tm", "user", "@beta hello there");
+  await coreM.idle("tm");
+  check("members: non-member mention wakes nobody", coreM.runs.length === 0, `runs: ${coreM.runs.length}`);
+  coreM.post("tm", "user", "@alpha hello");
+  await coreM.idle("tm");
+  check("members: member mention wakes the member", coreM.runs.filter((r) => r.bot === "alpha").length === 1);
+  // unconfigured thread keeps all-bots behaviour
+  coreM.post("tu", "user", "@beta hello");
+  await coreM.idle("tu");
+  check("members: unconfigured thread still wakes any bot", coreM.runs.some((r) => r.bot === "beta" && r.threadId === "tu"));
+
+  // per-bot model: faux/m2 resolves, run completes without error
+  coreM.post("tu", "user", "@gamma hello");
+  await coreM.idle("tu");
+  const gammaRun = coreM.runs.find((r) => r.bot === "gamma");
+  check("model: per-bot model resolves and runs", gammaRun !== undefined && gammaRun.error === undefined, `error: ${gammaRun?.error}`);
+  // unknown model: clear run error
+  coreM.post("tu", "user", "@badmodel hello");
+  await coreM.idle("tu");
+  const badRun = coreM.runs.find((r) => r.bot === "badmodel");
+  check("model: unknown model gives a clear run error", badRun?.error?.includes('unknown model "faux/nope"') ?? false, `error: ${badRun?.error}`);
+
+  // setBots: changed definition still runs; removed bot no longer wakes
+  coreM.setBots([mk("alpha"), mk("beta")]);
+  coreM.post("tu", "user", "@alpha again");
+  await coreM.idle("tu");
+  check("setBots: kept bot still runs", coreM.runs.filter((r) => r.bot === "alpha").length >= 2);
+  coreM.post("tu", "user", "@gamma again");
+  await coreM.idle("tu");
+  check("setBots: removed bot never wakes", coreM.runs.filter((r) => r.bot === "gamma").length === 1);
+
+  // stop: aborts the thread's running bots
+  const dirS = mkdtempSync(join(tmpdir(), "maestro-faux-stop-"));
+  const fauxS = fauxProvider({ provider: "faux", models: [{ id: "m", contextWindow: 10_000_000 }], tokensPerSecond: 300 });
+  const runtimeS = await ModelRuntime.create({ modelsPath: null, authPath: join(dirS, "auth.json"), allowModelNetwork: false });
+  runtimeS.registerNativeProvider(fauxS.provider);
+  await runtimeS.setRuntimeApiKey("faux", "k");
+  const modelS = runtimeS.getModel("faux", "m");
+  if (!modelS) throw new Error("faux model missing");
+  const LONG = "x".repeat(2000);
+  fauxS.appendResponses(Array.from({ length: 10 }, () => () => fauxAssistantMessage(fauxText(LONG))));
+  const coreS = new Core({ runtime: runtimeS, model: modelS, runDir: dirS, bots: [mk("slow")] });
+  coreS.post("ts", "user", "@slow go");
+  await new Promise((r) => setTimeout(r, 100));
+  coreS.stop("ts");
+  await coreS.idle("ts");
+  const slowRun = coreS.runs.find((r) => r.bot === "slow");
+  const stopped = slowRun !== undefined && (slowRun.error !== undefined || (slowRun.finalText ?? "").length < LONG.length);
+  check("stop: aborts the running bot", stopped, `error: ${slowRun?.error} text len: ${(slowRun?.finalText ?? "").length}`);
+  coreM.dispose();
+  coreS.dispose();
+}
+
 console.log(`hop limit constant: ${HOP_LIMIT}; wall ${Date.now() - t0}ms; run dir ${dir}`);
 if (failures.length) {
   console.error(`FAILURES: ${failures.join(", ")}`);
