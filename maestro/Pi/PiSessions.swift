@@ -61,7 +61,12 @@ final class PiSessions: ObservableObject {
     guard case .awaitingApproval(let approval) = runs[id]?.phase else { return nil }
     return approval
   }
-  func isRunning(conversationID: UUID) -> Bool { runs[conversationID] != nil }
+  /// Snapshot mode only: conversations shown as running without a real run.
+  var snapshotRunning: Set<UUID> = []
+
+  func isRunning(conversationID: UUID) -> Bool {
+    runs[conversationID] != nil || snapshotRunning.contains(conversationID)
+  }
   func stopAll() {
     if useCore {
       for id in Array(coreRuns.keys) { stopConversation(id) }

@@ -11,6 +11,11 @@ import SwiftUI
 struct MaestroApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
+    init() {
+        // Handled before any scene or window exists: renders and exits.
+        if Snapshot.enabled { Snapshot.run() }
+    }
+
     var body: some Scene {
         WindowGroup {
             AppShell()

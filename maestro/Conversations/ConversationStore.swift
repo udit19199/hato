@@ -33,9 +33,19 @@ final class ConversationStore: ObservableObject {
     storageDirectory.appendingPathComponent("conversations.json")
   }
 
+  // Snapshot mode (`--snapshot`): fixtures in memory, never read or write the disk.
+  static var inMemory = false
+
   private init() {}
 
+  /// Snapshot mode only: replace the whole contents and the selection.
+  func replaceContents(_ newConversations: [Conversation], selectedID: UUID?) {
+    conversations = newConversations
+    selectedConversationID = selectedID
+  }
+
   func load() {
+    guard !Self.inMemory else { return }
     guard FileManager.default.fileExists(atPath: storageURL.path) else { return }
     do {
       let data = try migrateBots(in: Data(contentsOf: storageURL))
@@ -117,6 +127,7 @@ final class ConversationStore: ObservableObject {
   }
 
   func persistNow() {
+    if Self.inMemory { return }
     do {
       let encoder = JSONEncoder()
       encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
