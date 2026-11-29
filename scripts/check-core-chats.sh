@@ -1,7 +1,14 @@
 #!/bin/bash
+# Runs Udit's real crew through the core, in an isolated home: the bots are the
+# workspace's .agents/agents files and they keep pi's default tools, so this
+# sends one read-only question and nothing else.
+# Usage: check-core-chats.sh [evidence folder]   (MAESTRO_WORKSPACE overrides the workspace)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 check_dir=$(mktemp -d /tmp/maestro-core-chats.XXXXXX)
+workspace="${MAESTRO_WORKSPACE:-$HOME/Workspace/dotfiles}"
+evidence="${1:-$check_dir/evidence}"
+mkdir -p "$evidence"
 xcrun swiftc -o "$check_dir/check" \
   maestro/Agents/*.swift maestro/Conversations/*.swift \
   maestro/Pi/*.swift maestro/Core/*.swift \
@@ -15,4 +22,17 @@ cp "$HOME/Library/Application Support/Maestro/pi/agent/models.json" \
   "$check_dir/Library/Application Support/Maestro/pi/agent/"
 # The app reaches the core through this symlink, here pointing at the repo.
 ln -s "$PWD/core" "$check_dir/Library/Application Support/Maestro/core"
-CFFIXED_USER_HOME="$check_dir" "$check_dir/check"
+# The isolated home moves "~", so the workspace goes in as an absolute path.
+status=0
+MAESTRO_WORKSPACE="$workspace" MAESTRO_EVIDENCE="$evidence" CFFIXED_USER_HOME="$check_dir" \
+  "$check_dir/check" 2>"$evidence/core-stderr.log" | tee "$evidence/check-stdout.log" || status=$?
+# The core logs the bots it loaded itself; the app's list alone would not prove that.
+crew="brook, chopper, franky, jinbei, luffy, nami, robin, sanji, sonnet, usopp, zoro"
+if grep -qF "bots loaded (11): $crew" "$evidence/core-stderr.log"; then
+  echo "PASS: the core loaded all eleven bot files" | tee -a "$evidence/check-stdout.log"
+else
+  echo "FAIL: the core did not log all eleven bots — see $evidence/core-stderr.log" | tee -a "$evidence/check-stdout.log"
+  status=1
+fi
+echo "evidence: $evidence"
+exit "$status"

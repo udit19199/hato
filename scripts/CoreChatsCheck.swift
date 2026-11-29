@@ -3,6 +3,14 @@ import Foundation
 @main
 struct CoreChatsCheck {
   static var failures = 0
+  static let crew = [
+    "brook", "chopper", "franky", "jinbei", "luffy", "nami", "robin", "sanji", "sonnet", "usopp",
+    "zoro",
+  ]
+  // The only prompt this check sends. The bots have shell tools against real
+  // files, so it asks for nothing that changes, sends or deletes anything.
+  static let question =
+    "Luffy, who owns job applications? Ask them in this chat to say in one line what they track."
 
   @MainActor static func check(_ label: String, _ ok: Bool, _ detail: String = "") {
     print("\(ok ? "PASS" : "FAIL"): \(label)\(detail.isEmpty ? "" : " — \(detail)")")
@@ -33,27 +41,38 @@ struct CoreChatsCheck {
     let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("Maestro")
     precondition(base.path.hasPrefix("/tmp/maestro-core-chats."), "Run through check-core-chats.sh")
+    let environment = ProcessInfo.processInfo.environment
+    guard let workspace = environment["MAESTRO_WORKSPACE"],
+      let evidencePath = environment["MAESTRO_EVIDENCE"]
+    else { fatalError("Run through check-core-chats.sh") }
+    let evidence = URL(fileURLWithPath: evidencePath, isDirectory: true)
     try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-    // The check talks to the real Relay model the app defaults to in production.
+    // The real Relay model, and the real workspace; set before BotLibrary loads.
     UserDefaults.standard.set("relay/grok-4.20-0309-reasoning", forKey: "pi_model")
+    UserDefaults.standard.set(workspace, forKey: "workspace_dir")
 
     let store = ConversationStore.shared
     store.load()
-    let fast = ExecutionChoice.pi(provider: "relay", model: "grok-4.20-0309-reasoning")
-    let helperID = try BotLibrary.shared.importBot(
-      BotDefinition(
-        name: "Helper", systemPrompt: "You are Helper. You answer questions briefly.",
-        execution: fast))
-    let workerID = try BotLibrary.shared.importBot(
-      BotDefinition(
-        name: "Worker",
-        systemPrompt: "You are Worker. Always reply in exactly five words, nothing else.",
-        execution: fast))
 
-    // 0. A broken core link must surface in the chat, not vanish: sending with the
-    // override pointed at a path that does not exist fails one assistant reply.
+    // 1. The app lists every bot file of the workspace.
+    let library = BotLibrary.shared
+    print("bots loaded from \(BotLibrary.agentsDirectory.path):")
+    for bot in library.bots {
+      print("  \(bot.name)  \(bot.id.uuidString)  \(bot.file?.lastPathComponent ?? "")")
+    }
+    let stems = Set(library.bots.compactMap { $0.file?.deletingPathExtension().lastPathComponent })
+    let missing = crew.filter { !stems.contains($0) }
+    check(
+      "the app lists all eleven crew bots", missing.isEmpty,
+      "\(library.bots.count) bots\(missing.isEmpty ? "" : ", missing: \(missing.joined(separator: ", "))")")
+    guard let luffy = library.bots.first(where: { $0.file?.lastPathComponent == "luffy.md" }),
+      let nami = library.bots.first(where: { $0.file?.lastPathComponent == "nami.md" })
+    else { exit(1) }
+
+    // 2. A broken core link must surface in the chat, not vanish. Nothing
+    // reaches a model here: the core never starts.
     CoreClient.coreDirectoryOverride = base.appendingPathComponent("no-such-core", isDirectory: true)
-    let broken = store.createConversation(bot: BotLibrary.shared.bot(id: helperID)!)
+    let broken = store.createConversation(bot: luffy)
     await PiSessions.shared.sendMessage(conversationID: broken.id, text: "hello")
     var brokenWait = 0
     while brokenWait < 100 {
@@ -74,57 +93,115 @@ struct CoreChatsCheck {
       "\(brokenReply?.failure ?? "no failure") (failed replies: \(brokenCount))")
     CoreClient.coreDirectoryOverride = nil
 
-    // 1. One-bot chat: a non-empty reply streamed through the core.
-    let solo = store.createConversation(bot: BotLibrary.shared.bot(id: helperID)!)
-    await PiSessions.shared.sendMessage(
-      conversationID: solo.id, text: "Say the word banana and nothing else.")
-    var waited = 0
-    while waited < 1200 {
-      let messages = store.conversation(id: solo.id)?.messages ?? []
-      if let reply = messages.last(where: { $0.role == .assistant }),
-        reply.status == .completed || reply.status == .failed
-      { break }
-      try await Task.sleep(nanoseconds: 100_000_000)
-      waited += 1
-    }
-    let soloReply = store.conversation(id: solo.id)?.messages.last(where: { $0.role == .assistant })
+    // 3. Group of Luffy and Nami: Luffy answers the user, hands over with an
+    // @mention, Nami replies. One attempt: a failed run ends the wait.
+    let group = store.createConversation(bot: luffy, extraBotIDs: [nami.id])
     check(
-      "one-bot chat gets a non-empty reply through the core",
-      soloReply?.status == .completed && soloReply?.content.isEmpty == false,
-      "\(soloReply?.status.rawValue ?? "none"): \(soloReply?.content.prefix(60) ?? "")")
-
-    // 2. Group: Helper hands Worker a five-word task by @mention; Worker answers.
-    let group = store.createConversation(
-      bot: BotLibrary.shared.bot(id: helperID)!, extraBotIDs: [workerID])
-    await PiSessions.shared.sendMessage(
-      conversationID: group.id,
-      text: "@Helper Hand Worker this task with an @mention in your final reply: say hi to Udit in five words.")
-    waited = 0
-    var workerReply: StoredMessage?
-    while waited < 2400 {
-      let messages = store.conversation(id: group.id)?.messages ?? []
-      workerReply = messages.last(where: { $0.role == .assistant && $0.botID == workerID })
-      if let reply = workerReply, reply.status == .completed || reply.status == .failed,
-        !PiSessions.shared.isRunning(conversationID: group.id)
-      { break }
-      try await Task.sleep(nanoseconds: 100_000_000)
-      waited += 1
+      "a new chat works in the workspace folder",
+      store.conversation(id: group.id)?.workingDirectory == workspace,
+      store.conversation(id: group.id)?.workingDirectory ?? "none")
+    struct Timing {
+      var bot: String
+      var started: Double
+      var firstText: Double?
+      var ended: Double?
     }
-    check(
-      "group hand-off by @mention ends with a reply from Worker",
-      workerReply?.status == .completed && workerReply?.content.isEmpty == false,
-      "\(workerReply?.status.rawValue ?? "none"): \(workerReply?.content.prefix(60) ?? "")")
+    var timings: [UUID: Timing] = [:]
+    var order: [UUID] = []
+    var peakRSS = 0
+    let sent = Date()
+    await PiSessions.shared.sendMessage(conversationID: group.id, text: question)
 
-    // 3. Both chats run through a single node process.
+    func assistants() -> [StoredMessage] {
+      (store.conversation(id: group.id)?.messages ?? []).filter { $0.role == .assistant }
+    }
+    func finished(_ message: StoredMessage) -> Bool {
+      message.status == .completed || message.status == .failed
+    }
+    /// Nami's finished reply that comes after a finished Luffy message mentioning her.
+    func namiReply() -> StoredMessage? {
+      let all = assistants()
+      guard let ask = all.firstIndex(where: {
+        $0.botID == luffy.id && finished($0) && $0.content.localizedCaseInsensitiveContains("@nami")
+      }) else { return nil }
+      return all[(ask + 1)...].first { $0.botID == nami.id && finished($0) }
+    }
+    var ticks = 0
+    var quiet = 0
+    while ticks < 9000 {  // 15 minutes
+      let elapsed = Date().timeIntervalSince(sent)
+      for message in assistants() {
+        if timings[message.id] == nil {
+          timings[message.id] = Timing(
+            bot: library.bot(id: message.botID ?? UUID())?.name ?? "?", started: elapsed)
+          order.append(message.id)
+        }
+        if timings[message.id]?.firstText == nil, !message.content.isEmpty {
+          timings[message.id]?.firstText = elapsed
+        }
+        if timings[message.id]?.ended == nil, finished(message) {
+          timings[message.id]?.ended = elapsed
+        }
+      }
+      if ticks % 20 == 0 { peakRSS = max(peakRSS, nodeChildren().first?.1 ?? 0) }
+      if assistants().contains(where: { $0.status == .failed }) { break }
+      // After Nami's reply, give the thread up to a minute to go quiet (5 s
+      // with no run), so the transcript holds whatever else was said.
+      if namiReply() != nil {
+        quiet = PiSessions.shared.isRunning(conversationID: group.id) ? 0 : quiet + 1
+        if quiet >= 50 { break }
+        if let end = timings.values.filter({ $0.bot == nami.name }).compactMap(\.ended).min(),
+          elapsed - end > 60
+        { break }
+      }
+      try await Task.sleep(nanoseconds: 100_000_000)
+      ticks += 1
+    }
+    let total = Date().timeIntervalSince(sent)
+    let reply = namiReply()
+    let failed = assistants().first { $0.status == .failed }
+    check(
+      "Luffy @mentions Nami and Nami replies in the group",
+      reply?.status == .completed && reply?.content.isEmpty == false && failed == nil,
+      failed.map { "a run failed: \($0.failure ?? "no reason given")" }
+        ?? "\(reply?.status.rawValue ?? "no reply from Nami"): \(reply?.content.prefix(80) ?? "")")
+
+    // 4. Everything ran through a single node process.
     let children = nodeChildren()
-    check(
-      "only one node child process exists for both chats", children.count == 1,
-      "count: \(children.count)")
+    check("only one node child process exists", children.count == 1, "count: \(children.count)")
+    let rss = children.first?.1 ?? 0
+    peakRSS = max(peakRSS, rss)
 
-    // 4. stopAll leaves nothing running. Measured before it: stopAll shuts the
-    // server down, so afterwards there is no process left to measure.
-    let rss = nodeChildren().first?.1 ?? 0
-    print("node core RSS before stopAll: \(rss) KB (\(rss / 1024) MB)")
+    // 5. Evidence: the whole transcript, timings and the node process RSS.
+    let seconds = { (value: Double?) in value.map { String(format: "%.1f s", $0) } ?? "-" }
+    var report = "# Crew run through the core\n\n"
+    report += "- when: \(ISO8601DateFormatter().string(from: sent))\n"
+    report += "- workspace: \(workspace)\n- model: relay/grok-4.20-0309-reasoning\n"
+    report += "- members: \(luffy.name) (lead), \(nami.name)\n"
+    report += "- bots loaded: \(library.bots.map(\.name).joined(separator: ", "))\n\n"
+    report += "## Timings (seconds after the user message was sent)\n\n"
+    report += "| # | bot | run started | first text | run ended |\n|---|---|---|---|---|\n"
+    for (index, id) in order.enumerated() {
+      guard let timing = timings[id] else { continue }
+      report += "| \(index + 1) | \(timing.bot) | \(seconds(timing.started)) | \(seconds(timing.firstText)) | \(seconds(timing.ended)) |\n"
+    }
+    report += "\nTotal wait: \(seconds(total))\n\n"
+    report += "## Node core process\n\n"
+    report += "- node child processes: \(children.count)\n"
+    report += "- RSS at the end of the run: \(rss) KB (\(rss / 1024) MB)\n"
+    report += "- peak RSS sampled every 2 s: \(peakRSS) KB (\(peakRSS / 1024) MB)\n\n"
+    report += "## Transcript\n"
+    for message in store.conversation(id: group.id)?.messages ?? [] {
+      let author = message.role == .user && message.botID == nil
+        ? "User" : library.bot(id: message.botID ?? UUID())?.name ?? "Unknown bot"
+      report += "\n### \(author) (\(message.status.rawValue))\n\n\(message.content)\n"
+      if let failure = message.failure { report += "\nFailure: \(failure)\n" }
+    }
+    try report.write(
+      to: evidence.appendingPathComponent("crew-run.md"), atomically: true, encoding: .utf8)
+    print(report)
+
+    // 6. stopAll leaves nothing running; it also shuts the server down.
     PiSessions.shared.stopAll()
     try await Task.sleep(nanoseconds: 500_000_000)
     check("after stopAll, no run is left", PiSessions.shared.runs.isEmpty, "runs: \(PiSessions.shared.runs.count)")
