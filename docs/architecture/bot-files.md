@@ -8,12 +8,16 @@
   .agents/
     agents/<bot>.md                         one bot per file
     skills/<skill>/SKILL.md                 Agent Skills standard
-    mcp.json                                MCP servers (mcpServers format + maestro.effects)
+    mcp.json                                MCP servers (mcpServers format)
     maestro/routines/<routine>.md           one routine per file (routines.md)
+    state/<bot>.md                          the bot's open work (context.md §4a)
+  memory/                                   the memory repo, or wherever memory_dir points
   .claude/agents  -> ../.agents/agents      links Maestro creates and repairs,
   .claude/skills  -> ../.agents/skills      so Claude Code and Cursor read the same files
   work/<bot>/                               each bot's working folder for file tools
 ```
+
+The workspace can be any folder that has `.agents/agents/`, for example an existing dotfiles repo (`~/Workspace/dotfiles`), set in Settings; the default is `~/Maestro`. A bot file with only `name` and `description` and a body (no `maestro:` key) is valid and takes all defaults. `name` may be lower-case; the display name defaults to the capitalised name.
 
 There is no standard for agent files across tools (research of 27 Nov 2026: Claude Code, Cursor, OpenCode, Codex, Copilot and Antigravity all differ). They agree on Markdown with YAML frontmatter, `name`, `description`, and the body as the system prompt. Maestro uses exactly that shared part at the top level and puts everything of its own under one `maestro:` key.
 
@@ -50,7 +54,7 @@ Fields and defaults: [types/bot-file.ts](types/bot-file.ts) `BotFileFrontmatter`
 3. Secrets and absolute paths never go in these files. `work_dir` is relative to the workspace.
 4. The body is the bot's instructions, at most 8 KB. Longer bodies are an error, so the identity block stays small (context.md §2).
 5. Skills are referenced by name, never pasted in. pi lists their names and descriptions; the bot reads a skill when it needs it.
-6. `policy` can loosen `own` and `outward` or tighten anything. `destructive: auto` is an error.
+6. `maestro.max_mode` caps the access mode of any thread this bot runs in (permissions.md §1).
 
 ## 4. Loading
 

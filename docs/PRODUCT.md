@@ -8,7 +8,9 @@ Maestro is an open-source Mac app where named bots do one person's work. Each us
 - **Routines.** Bots run on a schedule or when mail arrives, with the window closed.
 - **Reach it from iMessage.** Replies to a bot's message go back to the chat that sent it.
 - **Mail and calendar first.** Your Gmail through an app password, and the Mac's calendars.
-- **Low friction, safe sends.** Bots read, label, draft and organise without asking. Anything other people would see, and anything permanent, waits for the user's yes, without blocking the bot.
+- **Access modes.** Each chat is Supervised, Auto or Full access, like a coding agent's permission mode.
+- **Open memory.** Memory is a folder of Markdown files in the Agent Memory Repo format, shared with your other agent tools, cleaned by a nightly dream run.
+- **Bots run the app.** A bot can read, message and start other chats.
 - **Any model.** Any pi provider; Relay is one option.
 
 Design: `docs/architecture/` (system) and `docs/DESIGN.md` (screens).
