@@ -72,4 +72,3 @@ Fields and defaults: [types/bot-file.ts](types/bot-file.ts) `BotFileFrontmatter`
 | Codex, OpenCode, pi | not as bots | `.agents/skills` directly |
 
 Export (Settings > Bots > Export) writes a folder with the bot file, its skills and its routines, with no memory, threads or connections.
-</content>

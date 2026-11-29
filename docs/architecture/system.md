@@ -118,4 +118,3 @@ Maestro.app/Contents/
 | Secrets | macOS Keychain, service `ai.maestro`, through the shell | No |
 
 storage.md §3 lists every file under the state folder.
-</content>

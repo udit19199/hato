@@ -69,4 +69,3 @@ Retention runs once a day from the scheduler, in small batches so no transaction
 - `messages_fts` indexes `messages.text` for `chat`, `handoff` and `handoff_result` messages. The row id is the message's SQLite `rowid`. The store keeps it in step in the same transaction as the message write.
 - Recall queries (context.md §5) join back to `messages` and `threads` to filter by audience and membership, so the index itself holds no permissions.
 - Mail search goes to Gmail (its search is better than ours) and fills the header cache with what it returns.
-</content>

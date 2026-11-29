@@ -29,4 +29,3 @@ Each "Done when" is checked with the real Captains (decision D20).
 ## 3. What gets deleted from today's code
 
 `PiRPC.swift`, `PiSessions.swift`, `PiProtocol.swift`, `ConversationStore.swift`'s JSON persistence and `maestro-pi.ts` once their steps land. `MacCalendar.swift` stays as the EventKit side of host requests.
-</content>

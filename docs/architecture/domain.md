@@ -124,4 +124,3 @@ The store enforces these with constraints where SQLite can; the rest have tests 
 8. A hand-off chain is at most 4 hops deep, and one root run causes at most 12 runs in total.
 9. Events are sent only after the transaction that caused them commits.
 10. Every row that names a bot names one that exists in `bots`, even after its file is deleted: deleting a file marks the bot `removed`, it does not delete history.
-</content>

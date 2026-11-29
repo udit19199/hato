@@ -116,4 +116,3 @@ On when the bot's `tools` allow it: mail tools, calendar tools, `messages_send`,
 - The core is one Node event loop. SQLite writes are synchronous and short. Network, model and MCP calls are async.
 - Parallel runs are limited only by the model provider. The core caps concurrent runs at 8; more wait in `queued` with status text "Waiting for a free slot".
 - A slow tool (a mail sync, an MCP call) never holds the writer. Tools write their results in their own short transactions.
-</content>

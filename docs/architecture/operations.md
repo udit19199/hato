@@ -68,4 +68,3 @@ If one fails, the fallback is in the file that depends on it.
 ## 7. Performance budgets
 
 requirements.md §5 sets them. Each has a test in CI that fails over budget: snapshot time with 500 threads, history page time with 2,000 messages, `run.text` rate, idle RSS with 20 sessions.
-</content>

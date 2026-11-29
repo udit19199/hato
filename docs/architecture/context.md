@@ -106,4 +106,3 @@ When an episode closes (runtime.md §4), the core writes a carry-over: at most 6
 The next episode's first run gets it in `<carry_over>`. Later runs in the episode do not; by then it is in the session's history.
 
 Desktop threads rarely close episodes, so the carry-over matters mostly for iMessage and routines.
-</content>

@@ -47,4 +47,3 @@ A small model that guesses which open thread a plain message belongs to is left 
 
 - No Full Disk Access: the channel shows "Needs Full Disk Access" with a button to the System Settings pane. Nothing else breaks.
 - Messages not signed in, or the send fails: the reply stays in the Maestro thread, marked "Not delivered to iMessage", with Retry.
-</content>

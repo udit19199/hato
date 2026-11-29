@@ -64,4 +64,3 @@ Every routine run is unattended, and it uses the routine's `mode` (frontmatter, 
 ## 7. Dreaming
 
 Memory cleanup and consolidation is a routine like any other: see context.md §4b. Bots can write routine files through the ordinary file tools (control.md §2).
-</content>

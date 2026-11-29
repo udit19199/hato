@@ -77,4 +77,3 @@ Tagged unions use a `type` or `kind` field and map to Swift enums with associate
 ← {"jsonrpc":"2.0","method":"event","params":{"seq":122,"at":"…","event":{"type":"run.started",…}}}
 ← {"jsonrpc":"2.0","method":"event","params":{"seq":123,"at":"…","event":{"type":"run.tool","runId":"run_01JD…","call":{"tool":"mail_search","label":"Searching mail: from Priya, last 7 days","status":"running",…}}}}
 ```
-</content>

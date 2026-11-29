@@ -76,4 +76,3 @@ v1 ships without MCP. When added, the core starts sluice once per upstream serve
 
 - Secrets never go into SQLite, logs, events, tool results or bot context.
 - pi's `auth.json` is not used for API keys. Its path points into the state folder and holds only OAuth state pi needs for MCP and subscription providers, with mode 0600; moving those into Keychain too is a follow-up once pi exposes an auth storage hook.
-</content>

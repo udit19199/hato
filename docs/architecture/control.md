@@ -19,13 +19,11 @@ Always on for every bot. The kind of each is in permissions.md §2.
 | `set_members({ threadId, add?, remove? })` | edit | Changes a thread's member list |
 | `set_mode({ threadId, mode })` | edit | Sets the thread's access mode; never broader than the mode of the thread the caller is running in |
 
-`reply_here` is not needed: a bot's reply already lands in the thread it runs in.
-
 **Results.** When a message sent to another thread finishes its run there, that run's final text is posted back in the sender's thread and the sender is woken (same as hand-off results, runtime.md §6). With `wake: false` the result is posted but the sender is not woken.
 
 ## 2. Bots and routines are files
 
-Bots live in `.agents/agents/<bot>.md` and routines in `routines.md` files, so a bot creates or changes a bot or a routine by writing the file with the ordinary file tools; the loader picks it up (bot-files.md §4). A routine a bot writes arrives off, like any routine, unless the thread's mode is `full`.
+Bots live in `.agents/agents/<bot>.md` and routines in `.agents/maestro/routines/<id>.md` (routines.md), so a bot creates or changes a bot or a routine by writing the file with the ordinary file tools; the loader picks it up (bot-files.md §4). A routine a bot writes arrives off, like any routine, unless the thread's mode is `full`.
 
 ## 3. Hand-offs
 
