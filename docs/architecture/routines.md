@@ -15,6 +15,7 @@ maestro:
   bots: [mail, calendar]
   lead: mail
   schedule: { cron: "0 8 * * 1-5", tz: "Asia/Kolkata" }
+  mode: auto
   catch_up_hours: 3
   notify: imessage
 ---
@@ -54,9 +55,13 @@ Routines fire only while the app is running and the Mac is awake.
 
 ## 5. Follow-ups
 
-A ledger item with `kind: follow_up` and `dueAt` is a one-off timer owned by a bot. When it is due, the core starts a run for that bot in the item's origin thread with the item as input ("Follow-up L-33 is due: check if Priya replied"). These runs are unattended (permissions.md §8).
+A bot schedules a one-off by writing a routine file with `schedule: { at: ... }`. When it fires, the core starts a run for that bot in the routine's thread with the file's body as input. These runs are unattended (permissions.md §4).
 
 ## 6. Unattended rules
 
-Every routine run is unattended: `outward`, `destructive` and `exec` always become proposals (permissions.md §8). The brief can say "3 replies drafted, P-14 to P-16 waiting for you".
+Every routine run is unattended, and it uses the routine's `mode` (frontmatter, default `auto`). A call that would ask is refused, and the run's last message lists what was refused, so the user can run it from the thread (permissions.md §4).
+
+## 7. Dreaming
+
+Memory cleanup and consolidation is a routine like any other: see context.md §4b. Bots can write routine files through the ordinary file tools (control.md §2).
 </content>

@@ -18,11 +18,9 @@ What happens to each kind of state if the core dies at any moment:
 |---|---|
 | Run `running` | `interrupted`. Its message keeps the text written at start (empty) and shows "Interrupted" with Retry. Streamed text since the start is lost; pi's session file may have more of it, which the next run sees |
 | Run `queued` | Stays queued, runs in order |
-| Action `held` | Back to `pending`. Never runs without a new approval |
-| Action `executing` | `unknown`. Never retried by itself |
 | Routine slot fired, run not finished | The `routine_runs` row exists, so the slot does not fire again; outcome `failed` |
 | Inbound iMessage read, not stored | Read again from the cursor; the guid check stops doubles |
-| Memory or ledger write | Committed or not; no partial state |
+| Memory or state file write | Committed or not; no partial state |
 
 Rule: **anything that reaches outside runs at most once; anything inside may be redone.**
 
@@ -39,16 +37,18 @@ Rule: **anything that reaches outside runs at most once; anything inside may be 
 
 ## 5. Testing
 
-| Layer | How |
-|---|---|
-| Store | Unit tests on an in-memory database: every invariant in domain.md §4, every migration from an older fixture |
-| Types vs SQL | A test reads the TypeBox enums and the `CHECK` lists in schema.sql and fails if they differ |
-| Gate and policy | Table tests: (tool, args, bot, thread, unattended) → rule |
-| Runtime | pi's faux provider (`@earendil-works/pi-ai` `fauxProvider`) scripts model replies and tool calls; tests drive the core over its real stdio protocol |
-| Connectors | Gmail and IMAP against recorded fixtures; one opt-in live test per connector |
-| Protocol | Recorded core output decoded by the generated Swift types (contract test) |
-| Crash recovery | Kill the core at each point in §2 from a test harness; check the restart outcome |
-| App | The `verify-maestro` skill: a full walkthrough in the running app |
+Testing is real bots doing real work in the app, driven through the control commands (decision D20).
+
+**(a) Crew runs.** Scripted through the `maestro` command against the built app with a temporary state folder and the real workspace, a real model, each run saved with transcript and timings. The list of crew runs is the "Done when" lines of build-plan.md.
+
+**(b) Scripted-model checks** are kept only for what a real run cannot force:
+
+- core crash and restart
+- a failed start (no core, no node)
+- stop mid-run
+- two sessions writing memory at once
+
+**(c) Performance numbers** are measured in the crew runs (requirements.md §5).
 
 A pi upgrade is one PR that bumps the exact version and runs all of the above.
 
@@ -58,7 +58,7 @@ A pi upgrade is one PR that bumps the exact version and runs all of the above.
 |---|---|---|
 | A1 | Sessions stay small | 20 sessions, 200 messages each with tool output; measure RSS |
 | A2 | Shared MCP transports | Two sessions, one stdio server through `createTransport`; count server processes |
-| A3 | Sections keep the cache | Two runs, ledger changed between them; read `cacheReadTokens` |
+| A3 | Sections keep the cache | Two runs, the state file changed between them; read `cacheReadTokens` |
 | A4 | Child covered by app grants | Core reads `chat.db` with Full Disk Access given only to Maestro.app |
 | A5 | Reply link in `chat.db` | Reply to a message on iPhone; read `thread_originator_guid` |
 | A6 | `node:sqlite` | WAL, FTS5 with `contentless_delete`, 10,000 inserts while reading |

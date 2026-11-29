@@ -1,6 +1,6 @@
 # Context: what a bot sees
 
-The rule (decision D6): **a bot's threads never share a context window.** Continuity comes from layers that are small, typed and filtered, never from copying transcripts between threads.
+The rule (decision D6, memory and ledger part replaced by D17): **a bot's threads never share a context window.** Continuity comes from the memory repo, the state file and recall, never from copying transcripts between threads.
 
 ## 1. The problem, with an example
 
@@ -16,10 +16,12 @@ Maestro keeps the sessions separate and passes only what matters across.
 | Layer | Holds | Size cap | In every run? | Store |
 |---|---|---|---|---|
 | **Identity** | Workspace `AGENTS.md`, the bot file body, skill names and descriptions | AGENTS.md 4 KB, bot body 8 KB | Yes, stable | Files |
-| **Memory** | Lasting facts: about the user (workspace scope) and the bot's own (bot scope) | 40 entries × 300 chars per scope | Yes | `memory_entries` |
-| **Ledger** | The bot's open work across all its threads | 15 items, one line each | Yes | `ledger_items` |
+| **Memory** | The memory repo's `MEMORY.md`: lasting facts, one per bullet | 4 KB | Yes | Files |
+| **State** | `.agents/state/<bot>.md`: the bot's open work across all its threads | 2 KB | Yes | File |
 | **Thread** | This thread's own history, in its own pi session | pi's compaction | Yes, it is the session | pi JSONL |
 | **Recall** | Other threads' messages | Tool result, 4,000 chars | Only when the bot calls a tool | `messages` + FTS |
+
+The rest of the memory repo is read on demand with the ordinary file tools (`read`, `grep`); only `MEMORY.md` is in every run.
 
 ## 3. Assembly order
 
@@ -30,48 +32,57 @@ Stable parts first, so the provider's prompt cache holds across runs and threads
 [system]  Workspace AGENTS.md                                       (context file)
 [system]  Bot body                                                  (context file)
 [system]  Skills list                                               (pi)
-[system]  <maestro_rules> how to use memory, ledger, proposals </maestro_rules>   (fixed text)
-[section] <memory> workspace facts, then bot facts </memory>        (changes rarely)
-[section] <ledger> open items </ledger>                             (changes often)
+[system]  <maestro_rules> how to use memory and the state file </maestro_rules>   (fixed text)
+[section] <memory> MEMORY.md </memory>                              (changes rarely)
+[section] <state> the bot's state file </state>                     (changes often)
 [section] <thread> kind, members, audience, channel, today's date and time </thread>
 [section] <carry_over> summary of the previous episode </carry_over> (first run of an episode only)
 ...       this session's messages (pi)
 [user]    the new input
 ```
 
-- The `<memory>`, `<ledger>`, `<thread>` and `<carry_over>` blocks are set in the Maestro extension's `before_agent_start` handler through `systemPromptOptions.sections`. pi diffs the sections against what the model already has and appends one system message patching only the changed ones, so the earlier prefix stays cached on models that accept mid-conversation system messages (pi `docs/extensions.md` "before_agent_start"; assumption A3).
-- The total of these four blocks is capped at 3,000 tokens. Over the cap, the ledger drops `follow_up` items with the latest `dueAt` first, then memory drops the oldest bot-scope entries. The bot is told how many were dropped and that `search_threads` and the memory tools can see the rest.
+- The `<memory>`, `<state>`, `<thread>` and `<carry_over>` blocks are set in the Maestro extension's `before_agent_start` handler through `systemPromptOptions.sections`. pi diffs the sections against what the model already has and appends one system message patching only the changed ones, so the earlier prefix stays cached on models that accept mid-conversation system messages (pi `docs/extensions.md` "before_agent_start"; assumption A3).
+- The total of these blocks is capped at 3,000 tokens. Over the cap, MEMORY.md is cut from the end and the bot is told; the rest of the repo is still a `grep` away.
 
-Example of the blocks for Mail's run in the Desk:
+Example of the blocks for Nami's run in a group with Luffy:
 
 ```
 <memory>
-About Udit: works in Jaipur, IST. Prefers short replies. Bank is HDFC.
-Mail: Udit archives newsletters unread. Priya Shah is a recruiter at Acme.
+# Memory
+- Udit works in Jaipur, IST [source: user; added: 2026-10-04]
+- Priya Shah is a recruiter at Acme [source: maestro:th_384; added: 2026-11-12]
+- See [[people]] for contacts and [[money]] for accounts
 </memory>
-<ledger>
-L-31 promise · reply to Priya with Tue/Wed slots · from iMessage, 1 h ago
-L-29 proposal · P-12 send "Re: Invoice 4471" · waiting on Udit
-L-27 needs_user · HDFC KYC upload due 30 Nov
-</ledger>
-<thread>group "Desk Fri 27 Nov" · members: Mail (lead), Calendar · private · now Fri 27 Nov 09:02 IST</thread>
+<state>
+# Open work
+- Reply to Priya with Tue/Wed slots, promised in iMessage 1 h ago
+- HDFC KYC upload due 30 Nov, only Udit can do it
+</state>
+<thread>group "Desk Fri 27 Nov" · members: Nami (lead), Luffy · private · now Fri 27 Nov 09:02 IST</thread>
 ```
 
-## 4. Memory and ledger writes
+## 4. The memory repo
 
-Bots write through tools only. Every write records its origin (thread, message, run, audience) and goes through the store in order, so two threads never overwrite each other.
+Memory is an Agent Memory Repo (decision D17; the open spec is at https://cognition.com/agent-memory-repo): a folder of Markdown files with `MEMORY.md` as the entry point. Location is a setting (`memory_dir`, default `<workspace>/memory`; Udit's is `~/memory`). The format is exactly the spec:
 
-| Tool | Rule |
-|---|---|
-| `memory_add({ text, scope: "bot" \| "workspace" })` | One fact per entry, at most 300 characters. Refused if the scope is full; the bot must update or remove first. The core strips anything that looks like a secret (API keys, card numbers, OTPs) and refuses if it finds one |
-| `memory_update({ id, text })`, `memory_remove({ id })` | Journaled; the user can undo any change from Settings > Memory |
-| `ledger_add({ kind, summary, dueAt? })` | `summary` at most 140 characters. Kinds `promise`, `waiting`, `follow_up` |
-| `ledger_close({ id, note? })` | Closes as `done`; `dropped` needs a note |
-| `flag_for_user({ summary, detail, dueAt? })` | A `needs_user` item |
+- `MEMORY.md` is the entry point, with an index of `[[links]]` to the other files.
+- One fact per one-line bullet. Metadata at the line end: `[source: ...; added: YYYY-MM-DD]`.
+- `[[path]]` links are written from the repo root without `.md`.
+- One fact in one place.
 
-The core writes ledger items itself for every pending proposal (`kind: proposal`) and closes them when the action reaches a final state. When a `follow_up` item's `dueAt` passes, the core starts a run for its bot in the item's origin thread (routines.md §5).
+Maestro adds no keys or files of its own. `source` for a fact a bot learned in Maestro is `maestro:<thread id>`.
 
-Memory is not a diary. The rules text tells bots: write a fact only if it will still be true and useful in a month. Day-to-day state belongs in the ledger.
+**Reads and writes** use pi's file tools scoped to the memory folder. There are no `memory_*` tools. The fixed rules text tells bots: search memory before asking the user; save a fact only if it will still be true and useful in a month; edit the existing bullet instead of adding a second one; never store secrets.
+
+**One write at a time.** Writes from all sessions go through one queue in the core, so two bots never write the same file at once. If the folder is a git repo, the core commits after each write with message `memory: <file>` and, if a remote exists, pulls with rebase and pushes. A conflict is given back to the bot that wrote, which reads both versions and writes one (this is the spec's loop: clone, search, update, push).
+
+## 4a. The state file
+
+`.agents/state/<bot>.md` is the bot's open work across all its threads: plain Markdown the bot edits with the ordinary file tools, open items as one-line bullets. The bot removes an item when it is done. The rules text says: day-to-day state goes here, not in memory.
+
+## 4b. Dreaming
+
+Dreaming is a routine shipped with Maestro (off until the user turns it on, like every routine), default nightly, run by one bot the user picks. It does the two jobs from the spec: add memory from patterns across recent threads, and clean memory (merge duplicates, remove outdated entries, check sources to settle conflicts). It reads recent threads through the recall tools. In `supervised` mode it posts the proposed edits and waits; otherwise it applies them and posts a summary. The procedure is a skill (`dream`), not core code.
 
 ## 5. Recall
 
@@ -85,10 +96,8 @@ Both search only threads the bot is or was a member of, and obey the audience ru
 ## 6. Audience rule
 
 - Every thread has an audience: `private` (only the owner and bots read it) or `shared` (other people are in it: an iMessage group with friends).
-- Every memory entry and ledger item records the audience of the thread it came from.
-- **In a `shared` thread, the bot sees only items whose origin is `shared` and, for memory, workspace facts the user wrote themself.** Recall in a shared thread returns only shared threads.
-- The core applies this when it builds the blocks and when it answers recall tools. The model is never trusted to filter.
-- A private item can be shown in a shared thread only after the user marks it `shared` in Settings > Memory (it then records `writtenBy: user`).
+- **In a `shared` thread the memory and state sections are not loaded, file tools cannot read the memory folder or the state files, and recall returns only shared threads.**
+- The core applies this when it builds the blocks, scopes the file tools and answers recall tools. The model is never trusted to filter.
 
 ## 7. Episodes and carry-over
 

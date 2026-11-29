@@ -10,11 +10,11 @@ It is open source. Each user installs the app and runs their own instance.
 
 | # | Goal | Test of done |
 |---|---|---|
-| G1 | A solid core: every state change is typed, stored in one place, and survives a crash | Kill the core during a run, a proposal hold and a routine; on restart nothing is lost or done twice (operations.md §2) |
+| G1 | A solid core: every state change is typed, stored in one place, and survives a crash | Kill the core during a run and a routine; on restart nothing is lost or done twice (operations.md §2) |
 | G2 | No context pollution: a bot's threads never share one context window | Three threads that mention the same bot run as three pi sessions (runtime.md §4) |
-| G3 | Continuity anyway: a bot knows its open work and lasting facts in every thread and channel | A promise made in thread A shows in thread B's ledger block (context.md §4) |
-| G4 | Low friction: no approval for reads, Maestro-only changes or reversible changes to the user's own data | A sweep that labels 20 mails asks nothing (permissions.md §3) |
-| G5 | Nothing other people see, and nothing permanent, happens without the user's yes | Every `outward` and `destructive` action goes through a proposal (permissions.md §4) |
+| G3 | Continuity anyway: a bot knows its open work and lasting facts in every thread and channel | A fact saved in thread A is used in thread B (context.md) |
+| G4 | Low friction: no approval for reads, Maestro-only changes or reversible changes to the user's own data | A sweep that labels 20 mails asks nothing (permissions.md) (replaced by D16; see permissions.md) |
+| G5 | Nothing other people see, and nothing permanent, happens without the user's yes in a thread whose mode asks | Asking is per thread by mode (replaced by D16; see permissions.md) |
 | G6 | Bring your own model: any pi provider, with Relay as one option | Switching provider is a setting, not code |
 | G7 | Open files: bots, skills and routines are readable by other agent tools | A bot file loads in Claude Code through the `.claude/agents` link (bot-files.md §5) |
 | G8 | Routines run while the window is closed | A 08:00 routine runs with only the menu bar icon showing (routines.md) |
@@ -71,7 +71,7 @@ Spikes run 28 Nov 2026 on pi 1.2.0, Node 26.13.1, scripts in `~/Workspace/local/
 |---|---|---|
 | A1 | Many `AgentSession`s in one process stay small after real use | **Held.** 20 sessions × 201 messages (2 KB tool output each, 2,000 faux model calls): 0.66 MB heap per session, 182 MB RSS for the whole process |
 | A2 | One MCP server process can serve all sessions through `McpExtensionOptions.createTransport` | **Held, with Maestro code.** By default each session starts its own server (3 sessions → 3 processes). A shared transport in `createTransport` (one stdio connection, per-session id rewriting, cached `initialize`) gave 1 process and correct results for all 3. Server-sent notifications (`tools/list_changed`) must be broadcast to every session; not built yet |
-| A3 | The ledger can change between runs without breaking the prompt cache | **Held as a section, failed as a prompt rewrite.** Haiku through Relay, 11.8k-token prefix, ledger changed before run 3: as `systemPromptOptions.sections.ledger`, run 3 read 11,859 tokens from cache; appended to the full system prompt, run 3 read 0. **Needs Relay `routing.session-affinity: true`**: with it off (Udit's config), round-robin over 3 Claude accounts gave 0 cache reads on every run, changed or not |
+| A3 | The state file can change between runs without breaking the prompt cache (was: ledger; replaced by D17) | **Held as a section, failed as a prompt rewrite.** Haiku through Relay, 11.8k-token prefix, ledger changed before run 3: as `systemPromptOptions.sections.ledger`, run 3 read 11,859 tokens from cache; appended to the full system prompt, run 3 read 0. **Needs Relay `routing.session-affinity: true`**: with it off (Udit's config), round-robin over 3 Claude accounts gave 0 cache reads on every run, changed or not |
 | A4 | A child process started by `Maestro.app` is covered by the app's Full Disk Access and Automation grants (needed for iMessage) | Not run: needs a Full Disk Access grant |
 | A5 | `chat.db` records which message an iMessage reply answers (`thread_originator_guid`) | Not run: needs a reply from an iPhone |
 | A6 | `node:sqlite` handles WAL, FTS5 and one writer with readers | **Held** on Node 26 (SQLite 3.54.1): schema.sql loads, 10,000 FTS inserts in 643 ms while a reader thread ran 13,300 searches with 0 errors (max 5.5 ms); `contentless_delete` removes rows. Not rerun on Node 24 |

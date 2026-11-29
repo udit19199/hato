@@ -11,9 +11,8 @@ Every run starts from one of these. The Router turns each into zero or more run 
 | User message | `message.send` | The given thread |
 | Channel message | iMessage watcher (channels.md) | The bound channel thread |
 | Routine fire | Scheduler (routines.md) | The routine's thread, new episode |
-| Hand-off | `message_bot` tool | Source thread or a new task thread (§6) |
+| Hand-off | `@bot` mention, `send_to_thread` or `create_thread` | Source thread or a new task thread (§6) |
 | Hand-off result | A hand-off's target run ended | The sender's thread |
-| Action result | An action the bot asked to hear about reached a final state | The action's thread |
 
 ## 2. Who answers
 
@@ -26,7 +25,7 @@ Every run starts from one of these. The Router turns each into zero or more run 
 3. If none, the thread's `defaultResponder` decides: `lead` (default), `everyone`, or `last_speaker` (the bot that spoke last; the lead if none has).
 4. A mention of a bot that is not a member gets a system line: "Mira is not in this chat. Add her?" No run.
 
-Bots that answer the same message run **in parallel**, each in its own session. Their replies get `seq` in the order they finish. Each bot is given every line since its `seen_seq` (§4), so the second bot to answer sees the first one's reply only if it finished first. That is deliberate: no waiting on each other. A bot that needs another bot's answer asks for it with `message_bot`.
+Bots that answer the same message run **in parallel**, each in its own session. Their replies get `seq` in the order they finish. Each bot is given every line since its `seen_seq` (§4), so the second bot to answer sees the first one's reply only if it finished first. That is deliberate: no waiting on each other. A bot that needs another bot's answer asks for it with `send_to_thread` (control.md).
 
 ## 3. Runs and the queue
 
@@ -71,20 +70,20 @@ await session.bindExtensions({ uiContext: maestroUi(runId) });
 
 - **Why `excludeTools`, not `tools`:** a `tools` list restricts the session and hides MCP and codemode tools (pi `examples/sdk/14-codemode-mcp.ts`).
 - **Resource loader per bot:** loads the workspace `AGENTS.md`, the bot file's body, and only the skills the bot lists. It does not walk up from `cwd` (bot work folders sit under the workspace, so the workspace `AGENTS.md` is loaded once, explicitly).
-- **The Maestro extension** is one factory, given to every session. It registers the `tool_call` gate (permissions.md §4), the `before_agent_start` context blocks, and the event mapping.
+- **The Maestro extension** is one factory, given to every session. It registers the `tool_call` gate (permissions.md §3), the `before_agent_start` context blocks, and the event mapping.
 - **MCP:** pi's MCP extension keeps its connections per extension instance (assumption A2). The core gives every session the same transports through `McpExtensionOptions.createTransport`, so each MCP server runs once. If A2 fails, MCP tools are wrapped as Maestro custom tools that call one shared MCP client.
-- **Code mode:** on by default for MCP servers with many tools, through pi's codemode extension. `PI_CODEMODE_MAX_WORKERS` is set to 4.
+- **Code mode:** off unless the bot file asks for it (requirements.md §7).
 - **Live sessions:** disposed after 10 minutes idle, or least recently used first when more than 24 are live. Reopening reads the JSONL (about 10 ms; to measure, assumption A1).
 
-## 6. Hand-offs
+## 6. Hand-offs and messages to other threads
 
-`message_bot({ to, text, wait })`:
+The tools are in control.md; the mechanics here apply to all of them. A hand-off inside a group is an `@bot` mention in the bot's reply; across threads it is `send_to_thread` or `create_thread`.
 
-1. The gate checks: target exists and is `active`; the chain is under 4 hops and the root under 12 runs (invariant 8). Otherwise the handoff is `blocked` and the tool returns why.
-2. **Target is a member of this thread:** the core writes a `handoff` message in this thread ("Mail → Calendar: is Tue 3 pm free?") and starts a run for the target here. Everyone in the thread sees it.
-3. **Target is not a member:** the core creates a `task` thread under this one with the target as its member, writes the `handoff` message there, and runs the target there. Its audience is the source thread's.
+1. The gate checks: target exists and is `active`; the chain is under 4 hops and the root under 12 runs (invariant 8). Otherwise the hand-off is `blocked` and the tool returns why.
+2. **Target is a member of this thread:** the mention or message runs the target here, in this thread. Everyone in the thread sees it.
+3. **Target is not a member:** `create_thread` opens a `task` thread under this one with the target as its member and runs the target there. Its audience is the source thread's.
 4. The tool returns at once: "Sent to Calendar. Its answer will come back here." The sender's run carries on or ends.
-5. When the target's run ends, its final text becomes a `handoff_result` message in the source thread, and a `handoff_result` run starts for the sender, so it can use the answer. With `wait: false` the result is posted but the sender is not woken.
+5. When the target's run ends, its final text is posted back in the source thread and the sender is woken, so it can use the answer. With `wake: false` the result is posted but the sender is not woken.
 
 Hand-off text is marked as coming from a bot, never from the user (security.md §3).
 
@@ -92,16 +91,13 @@ Hand-off text is marked as coming from a bot, never from the user (security.md �
 
 Always on for every bot, defined in the core, gated like any tool:
 
-| Tool | Effect | What it does |
+| Tool | Kind | What it does |
 |---|---|---|
-| `message_bot` | local | §6 |
-| `memory_add`, `memory_update`, `memory_remove` | local | context.md §4 |
-| `ledger_add`, `ledger_close` | local | context.md §4 |
-| `flag_for_user` | local | A `needs_user` ledger item; shows in Today |
-| `notify_user` | local | Sends a short note to the owner's iMessage self-chat (channels.md §6) |
+| App-control tools (`list_bots`, `list_threads`, `send_to_thread`, `create_thread`, `set_members`, `set_mode`, …) | read or edit | control.md |
+| `notify_user` | edit | Sends a short note to the owner's iMessage self-chat (channels.md §6) |
 | `search_threads`, `read_thread` | read | context.md §5 |
 
-On when the bot's `tools` allow it: mail tools, calendar tools, `messages_send`, and pi's file and shell tools. Their effect classes are in permissions.md §2. Each tool returns a short `label` for the UI ("Searching mail: unread in inbox") built by the tool, never by the shell.
+On when the bot's `tools` allow it: mail tools, calendar tools, `messages_send`, and pi's file and shell tools. Their kinds are in permissions.md §2. Each tool returns a short `label` for the UI ("Searching mail: unread in inbox") built by the tool, never by the shell. Memory and the state file are ordinary files, so pi's file tools cover them (context.md §4).
 
 ## 8. pi events to Maestro events
 

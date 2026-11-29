@@ -9,7 +9,7 @@ Maestro.app (SwiftUI, menu bar app, login item)
  │  stdin/stdout, NDJSON JSON-RPC 2.0 (protocol.md)
  ▼
 maestro-core (Node 24, bundled; one process)
- │  owns: SQLite store, routing, runs, policy, proposals, ledger, memory,
+ │  owns: SQLite store, routing, runs, access modes, memory,  (proposals, ledger replaced by D16/D17)
  │        routines, channels, mail sync, MCP pool, bot file loading
  │
  ├─ pi SDK: one AgentSession per (thread, bot, episode), created on demand
@@ -36,7 +36,7 @@ maestro-core (Node 24, bundled; one process)
 └──────┬────────┘ └─────┬──────┘ └──────┬───────┘
        │                │               │ tool calls
        │          ┌─────▼───────────────▼─────┐   ┌──────────────┐
-       │          │ Action gate               │──►│ Proposal     │
+       │          │ Action gate               │──►│ Proposal     │  (proposals replaced by D16)
        │          │ effect table, policy      │   │ queue, holds │
        │          └─────┬─────────────────────┘   └──────┬───────┘
        │                │ allowed                        │ approved
@@ -47,7 +47,7 @@ maestro-core (Node 24, bundled; one process)
 │ Store (SQLite, single writer)  ·  pi session JSONL files          │
 └───────────────────────────────────────────────────────────────────┘
   Scheduler (routines, holds, idle disposal, mail polling) feeds the Router.
-  Context builder (memory, ledger, thread header) feeds the Run manager.
+  Context builder (memory, state file, thread header) feeds the Run manager.
 ```
 
 | Component | Owns | Does not |
@@ -55,12 +55,12 @@ maestro-core (Node 24, bundled; one process)
 | Protocol server | Framing, validation of every incoming message against the schema, request ids, host requests | Business logic |
 | Workspace loader | Reading and validating `.agents/` files, watching them, reporting errors per file | Writing bot files (only the shell's editor and export do) |
 | Router | Turning an inbound message (desktop, channel, routine, hand-off) into run requests: which bots, which thread, which episode | Talking to pi |
-| Run manager | Per-session queue, starting and stopping runs, creating and disposing sessions, mapping pi events to Maestro events | Deciding policy |
-| Context builder | The per-run blocks: thread header, memory, ledger, episode carry-over (context.md) | Storing memory |
-| Action gate | Classifying each tool call by effect, applying policy, creating proposals | Running the effect |
-| Proposal queue | Proposal state, holds, execution after approval, receipts | Asking the model anything |
-| Connectors | Talking to Gmail, Google Calendar, EventKit (through the shell), Messages (through the shell), MCP servers | Policy |
-| Scheduler | One timer wheel for routines, holds, idle sessions, mail polls, episode gaps | Running work itself; it posts to the Router or the Proposal queue |
+| Run manager | Per-session queue, starting and stopping runs, creating and disposing sessions, mapping pi events to Maestro events | Deciding modes (replaced by D16; see permissions.md) |
+| Context builder | The per-run blocks: thread header, memory, state file, episode carry-over (context.md) | Storing memory |
+| Action gate | Classifying each tool call by kind, applying the thread's mode (replaced by D16; see permissions.md) | Running the effect |
+| Proposal queue | Proposal state, holds, execution after approval, receipts (replaced by D16; see permissions.md) | Asking the model anything |
+| Connectors | Talking to Gmail, Google Calendar, EventKit (through the shell), Messages (through the shell), MCP servers | Modes (replaced by D16; see permissions.md) |
+| Scheduler | One timer wheel for routines, idle sessions, mail polls, episode gaps | Running work itself; it posts to the Router or the Proposal queue (replaced by D16) |
 | Store | All Maestro state, transactions, migrations, FTS | Model context |
 | Event bus | Delivering events after their transaction commits, batching `run.text` | Persistence |
 
@@ -77,7 +77,7 @@ maestro-core (Node 24, bundled; one process)
 
 1. The app paints from its cached snapshot.
 2. It starts `maestro-core` with the workspace path, state path and a protocol version.
-3. The core opens the store, runs migrations, marks runs that were `running` as `interrupted`, returns held proposals to `pending` (permissions.md §5), loads the workspace, and answers `hello` with a snapshot.
+3. The core opens the store, runs migrations, marks runs that were `running` as `interrupted`, returns held proposals to `pending` (replaced by D16; see permissions.md), loads the workspace, and answers `hello` with a snapshot.
 4. The scheduler starts. Missed routines are handled (routines.md §4).
 5. Connectors start in the background: mail sync, MCP servers. Their health arrives as events.
 

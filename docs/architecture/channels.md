@@ -39,9 +39,9 @@ A small model that guesses which open thread a plain message belongs to is left 
 ## 6. Outbound
 
 - A bot's reply in a channel thread is sent with host request `messages.send` (AppleScript to Messages, run by the shell). The shell returns the new message's guid when it can read it back from `chat.db`; the core stores it in `channel_messages` as `out`.
-- Other threads reach the user through iMessage only through `notify_user` (a `local` tool, sent to the self-chat): proposals waiting longer than 15 minutes while the Mac is idle, routine briefs that ask for it, and `needs_user` flags due today. Each such message records its own thread, so rule 1 brings the reply back.
+- Other threads reach the user through iMessage only through `notify_user` (sent to the self-chat): routine briefs that ask for it and anything the bot flags as urgent. Each such message records its own thread, so rule 1 brings the reply back. (proposals replaced by D16; see permissions.md)
 - Long replies are cut at 1,500 characters with "(more in Maestro)".
-- iMessage to anyone other than the owner is `messages_send`, effect `outward`, so it asks (permissions.md).
+- iMessage to anyone other than the owner is `messages_send`, an `act` tool, so it asks in threads whose mode says to (permissions.md §2). (replaced by D16; see permissions.md)
 
 ## 7. Failure
 

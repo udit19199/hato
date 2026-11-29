@@ -14,7 +14,7 @@ Thread * ── * Bot   (ThreadMember)      Routine 1 ── * RoutineRun ──
   ├─ 1 ── * Run ── * ToolCall ── 0..1 Action
   └─ 0..1 ChannelConversation ── * ChannelMessage ── 1 Message
 
-Bot 1 ── * MemoryEntry       Bot 1 ── * LedgerItem
+Bot 1 ── * MemoryEntry       Bot 1 ── * LedgerItem  (both replaced by D17: memory repo files and state files; see context.md)
 Run 0..1 ── * Handoff ── 1 Thread (kind task)
 Connection (Google, IMAP, MCP) 1 ── * MailMessage (cache)
 ```
@@ -33,7 +33,7 @@ Connection (Google, IMAP, MCP) 1 ── * MailMessage (cache)
 | ToolCall | One tool call inside a run | pi's tool call id | `tool_calls` |
 | Action | A tool call with an effect, after the gate | `act_<ulid>`, plus a short number shown as `P-12` | `actions` |
 | Handoff | One bot giving work to another | `hof_<ulid>` | `handoffs` |
-| LedgerItem | Open work the bot must not forget | `led_<ulid>` | `ledger_items` |
+| LedgerItem | Open work the bot must not forget (replaced by D17: `.agents/state/<bot>.md`; see context.md) | `led_<ulid>` | `ledger_items` |
 | MemoryEntry | A lasting fact | `mem_<ulid>` | `memory_entries` + `memory_journal` |
 | Connection | A signed-in account or server | `con_<ulid>` | `connections`; secret in Keychain |
 | ChannelConversation | One outside chat (an iMessage chat) bound to a thread | `chc_<ulid>` | `channel_conversations` |
@@ -95,6 +95,8 @@ At most one open episode per thread. Closing writes a carry-over summary (contex
 
 ### Ledger item
 
+(replaced by D17: open work is `.agents/state/<bot>.md`; see context.md)
+
 ```
 open ──► done | dropped
 ```
@@ -116,9 +118,9 @@ The store enforces these with constraints where SQLite can; the rest have tests 
 2. A thread has at most one open episode.
 3. A session has at most one run in `running`. Others wait in `queued`, in order of creation.
 4. `messages.seq` is gap-free and increasing within a thread. Every bot's `sessions.seen_seq` is at most the thread's last `seq`.
-5. An action in `executing`, `succeeded`, `failed`, `unknown` or `undone` has `decision` set to `auto` or `approved`. An `outward` or `destructive` action has `decision = approved`, never `auto`, unless the workspace setting `outward_policy` is `auto` (permissions.md §3).
+5. An action in `executing`, `succeeded`, `failed`, `unknown` or `undone` has `decision` set to `auto` or `approved`. An `outward` or `destructive` action has `decision = approved`, never `auto`, unless the workspace setting `outward_policy` is `auto` (permissions.md §3). (action states replaced by D16; see permissions.md)
 6. An action runs at most once. The move to `executing` is a compare-and-set on `status`.
-7. A memory entry or ledger item from a `private` thread is never shown in a `shared` thread (context.md §6).
+7. Memory and state are never shown in a `shared` thread (context.md §6). (replaced by D17; see context.md)
 8. A hand-off chain is at most 4 hops deep, and one root run causes at most 12 runs in total.
 9. Events are sent only after the transaction that caused them commits.
 10. Every row that names a bot names one that exists in `bots`, even after its file is deleted: deleting a file marks the bot `removed`, it does not delete history.

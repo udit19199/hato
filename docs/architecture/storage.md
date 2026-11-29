@@ -4,7 +4,7 @@
 
 | Store | Holds | Writer | Why it is separate |
 |---|---|---|---|
-| `maestro.db` (SQLite, [schema.sql](schema.sql)) | Everything Maestro owns: threads, transcript, runs, actions, ledger, memory, routines state, connections, mail cache, channel links | Core only | Transactions, constraints, FTS, one file to back up |
+| `maestro.db` (SQLite, [schema.sql](schema.sql)) | Everything Maestro owns: threads, transcript, runs, actions, routines state, connections, mail cache, channel links. Memory and ledger do not live here (replaced by D17; see context.md) | Core only | Transactions, constraints, FTS, one file to back up |
 | `sessions/<session-id>.jsonl` (pi format) | Model context of one session: what the model saw, tool results, compaction summaries | pi, inside the core | pi owns compaction and its format. The model's view is not the user's transcript |
 
 These are not two copies of one thing. The transcript is what the user and bots said, never compacted. The session is what one model saw, compacted and full of tool output. A group thread has one transcript and one session per bot.
@@ -47,7 +47,7 @@ File modes: folders 0700, files 0600.
 
 | Data | Kept |
 |---|---|
-| Threads, messages, memory, ledger | Until the user deletes them |
+| Threads, messages | Until the user deletes them |
 | Runs and tool calls | 90 days, then rows go but messages stay (`messages.run_id` set to NULL) |
 | Actions | Final ones 90 days; `pending` 7 days, then `expired` |
 | Session files | While their episode is open, then 30 days after it closes. A closed episode's carry-over keeps its gist |
