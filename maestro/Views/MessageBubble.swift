@@ -50,8 +50,8 @@ struct MessageBubble: View {
           }
           if streaming {
             HStack(spacing: 6) {
-              if !isGroup && botID == nil {
-                BotAvatar(botID: nil, size: 20, isWorking: true)
+              if !isGroup {
+                BotAvatar(botID: botID, size: 20, isWorking: true)
               }
               Text("Working…").font(.body).foregroundStyle(.secondary)
             }

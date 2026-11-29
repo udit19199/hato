@@ -40,7 +40,11 @@ struct ChatView: View {
           Spacer()
           if runner.isRunning(conversationID: conversationID) {
             Button("Stop") { runner.stopConversation(conversationID) }
-              .controlSize(.small)
+              .font(.system(size: 12, weight: .medium))
+              .padding(.horizontal, 10)
+              .padding(.vertical, 4)
+              .background(Color.primary.opacity(0.08), in: Capsule())
+              .buttonStyle(.plain)
           }
           Menu {
             if conversation.isGroup {
@@ -84,16 +88,19 @@ struct ChatView: View {
         }
         ScrollViewReader { proxy in
           ScrollView {
-            LazyVStack(spacing: 16) {
-              ForEach(conversation.messages) { message in
-                MessageBubble(message: message, isGroup: conversation.isGroup)
-                  .id(message.id)
+            HStack(spacing: 0) {
+              Spacer(minLength: 0)
+              LazyVStack(spacing: 16) {
+                ForEach(conversation.messages) { message in
+                  MessageBubble(message: message, isGroup: conversation.isGroup)
+                    .id(message.id)
+                }
               }
+              .frame(maxWidth: 720)
+              Spacer(minLength: 0)
             }
-            .frame(maxWidth: 720)
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
-            .frame(maxWidth: .infinity)
           }
           .onChange(of: conversation.messages.last?.content) { _, _ in
             if let id = conversation.messages.last?.id { proxy.scrollTo(id, anchor: .bottom) }

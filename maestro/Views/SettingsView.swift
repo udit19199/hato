@@ -27,13 +27,14 @@ struct SettingsView: View {
           Spacer()
         }.padding()
       } else {
-        List {
+        Form {
           TextField("Workspace folder", text: $workspace, prompt: Text("~/Maestro"))
             .onSubmit { BotLibrary.shared.reload() }
           Button("Providers") { page = .providers }
           Button("MCP servers") { page = .mcp }
           Button("Mail and Calendar") { page = .mail }
         }
+        .formStyle(.grouped)
       }
       if let page {
         Form {

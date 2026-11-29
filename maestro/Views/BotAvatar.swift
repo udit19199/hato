@@ -41,7 +41,7 @@ struct BotAvatar: View {
   }
 
   private func updateAnimation() {
-    guard isWorking, !reduceMotion else {
+    guard isWorking, !reduceMotion, !Snapshot.enabled else {
       bouncing = false
       return
     }
