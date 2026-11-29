@@ -6,13 +6,44 @@ struct ChatView: View {
   @ObservedObject private var runner = PiSessions.shared
   @ObservedObject private var bots = BotLibrary.shared
   @State private var prompt = ""
+  @FocusState private var composerFocused: Bool
+
+  private func name(of id: UUID) -> String { bots.bot(id: id)?.name ?? "Unknown" }
 
   var body: some View {
     if let conversation = store.conversation(id: conversationID) {
+      let lead = bots.bot(id: conversation.botID)
+      let title = conversation.isGroup
+        ? conversation.memberIDs.map { name(of: $0) }.joined(separator: ", ")
+        : (lead?.name ?? "Unavailable bot")
+      let subtitle = conversation.isGroup
+        ? conversation.memberIDs.map { name(of: $0) }.joined(separator: ", ")
+        : (lead?.description ?? "")
       VStack(spacing: 0) {
-        HStack {
+        // Header: avatar, name, one-line description; Stop and the menu on the right.
+        HStack(spacing: 10) {
           if conversation.isGroup {
-            Menu {
+            GroupAvatar(memberIDs: conversation.memberIDs, size: 28,
+                        isWorking: runner.isRunning(conversationID: conversationID))
+          } else {
+            BotAvatar(botID: conversation.botID, size: 28,
+                      isWorking: runner.isRunning(conversationID: conversationID))
+          }
+          VStack(alignment: .leading, spacing: 1) {
+            Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+            if !subtitle.isEmpty && !conversation.isGroup {
+              Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+            } else if conversation.isGroup {
+              Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+            }
+          }
+          Spacer()
+          if runner.isRunning(conversationID: conversationID) {
+            Button("Stop") { runner.stopConversation(conversationID) }
+              .controlSize(.small)
+          }
+          Menu {
+            if conversation.isGroup {
               ForEach(bots.bots) { bot in
                 Toggle(
                   bot.name,
@@ -28,34 +59,18 @@ struct ChatView: View {
                   conversation.memberIDs.contains(bot.id)
                     ? conversation.memberIDs.count <= 2 : conversation.memberIDs.count >= 6)
               }
-            } label: {
-              Label(
-                conversation.memberIDs.map { bots.bot(id: $0)?.name ?? "Unavailable bot" }
-                  .joined(separator: ", "), systemImage: "person.2")
+              Divider()
             }
-            .disabled(runner.isRunning(conversationID: conversationID))
-            .help("Change who is in this group")
-          } else {
-            Picker(
-              "Bot",
-              selection: Binding(
-                get: { conversation.botID },
-                set: { store.selectBot($0, for: conversationID) }
-              )
-            ) {
-              if bots.bot(id: conversation.botID) == nil {
-                Text("Unavailable bot").tag(conversation.botID)
-              }
-              ForEach(bots.bots) { Text($0.name).tag($0.id) }
-            }
-            .disabled(runner.isRunning(conversationID: conversationID))
+            Button("Clear Chat", role: .destructive) { store.deleteConversation(conversationID) }
+          } label: {
+            Image(systemName: "ellipsis").font(.system(size: 13))
           }
-          Spacer()
-          Button("Delete Chat", role: .destructive) { store.deleteConversation(conversationID) }
-          if runner.isRunning(conversationID: conversationID) {
-            Button("Stop") { runner.stopConversation(conversationID) }
-          }
-        }.padding()
+          .menuStyle(.borderlessButton)
+          .frame(width: 24)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        Divider()
         if let approval = runner.approval(for: conversationID) {
           VStack(alignment: .leading, spacing: 8) {
             Text(approval.title).font(.headline)
@@ -67,34 +82,44 @@ struct ChatView: View {
             }
           }.padding()
         }
-        Divider()
         ScrollViewReader { proxy in
           ScrollView {
             LazyVStack(spacing: 16) {
               ForEach(conversation.messages) { message in
-                MessageBubble(message: message).id(message.id)
+                MessageBubble(message: message, isGroup: conversation.isGroup)
+                  .id(message.id)
               }
-            }.padding()
+            }
+            .frame(maxWidth: 720)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity)
           }
           .onChange(of: conversation.messages.last?.content) { _, _ in
             if let id = conversation.messages.last?.id { proxy.scrollTo(id, anchor: .bottom) }
           }
+          .onAppear {
+            if let id = conversation.messages.last?.id { proxy.scrollTo(id, anchor: .bottom) }
+          }
         }
-        if bots.bot(id: conversation.botID) == nil {
+        if lead == nil {
           // The messages stay readable; the composer below is disabled.
           Text("This bot's file is gone").foregroundStyle(.secondary).padding(.top, 8)
         }
         ComposerView(
           placeholder: conversation.isGroup
-            ? "Message the group (type @Name to pick a bot)..." : "Message this bot...",
+            ? "Message the group, @Name picks a bot" : "Message \(lead?.name ?? "bot")",
           isRunning: runner.isRunning(conversationID: conversationID),
-          isDisabled: bots.bot(id: conversation.botID) == nil, text: $prompt
+          isDisabled: lead == nil, text: $prompt, isFocused: $composerFocused,
+          onStop: { runner.stopConversation(conversationID) }
         ) {
           let message = prompt
           prompt = ""
           Task { await runner.sendMessage(conversationID: conversationID, text: message) }
         }
       }
+      .onAppear { composerFocused = true }
+      .onChange(of: conversationID) { _, _ in composerFocused = true }
     } else {
       ContentUnavailableView("Conversation not found", systemImage: "bubble.left.and.bubble.right")
     }

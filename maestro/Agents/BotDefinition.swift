@@ -6,6 +6,8 @@ struct BotDefinition: Identifiable, Equatable, Sendable {
   var id: UUID
   // Display name: `maestro.display_name`, else the capitalised file `name`.
   var name: String
+  // One-line description from the bot file's frontmatter.
+  var description: String = ""
   var systemPrompt: String
   // Only the old per-chat pi path (PiRPC) reads this; file bots leave it nil.
   var execution: ExecutionChoice?

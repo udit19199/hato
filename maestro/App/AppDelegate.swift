@@ -3,7 +3,10 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
-        DispatchQueue.main.async { Self.activateMainWindow() }
+        DispatchQueue.main.async {
+            Self.hideWindowTitle()
+            Self.activateMainWindow()
+        }
     }
     func applicationDidBecomeActive(_ notification: Notification) {
         // Bot files are edited outside the app; pick up changes on return.
@@ -21,5 +24,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static func activateMainWindow() {
         NSApp.activate(ignoringOtherApps: true)
         for window in NSApp.windows where window.canBecomeMain { window.makeKeyAndOrderFront(nil) }
+    }
+
+    static func hideWindowTitle() {
+        for window in NSApp.windows where window.canBecomeMain {
+            window.titleVisibility = .hidden
+        }
     }
 }

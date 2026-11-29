@@ -63,11 +63,13 @@ final class BotLibrary: ObservableObject {
       files[file.path] = text
       guard let parsed = Self.parseFrontmatter(text) else { continue }
       let name = parsed.name
-      loaded.append(BotDefinition(
+      var bot = BotDefinition(
         id: Self.idFor(name: name),
         name: parsed.displayName ?? name.prefix(1).uppercased() + name.dropFirst(),
         systemPrompt: parsed.body,
-        file: file))
+        file: file)
+      bot.description = parsed.description ?? ""
+      loaded.append(bot)
     }
     guard files != loadedFiles else { return }
     loadedFiles = files
@@ -76,12 +78,13 @@ final class BotLibrary: ObservableObject {
 
   /// Tiny parser of the leading --- block: top-level scalar `name` and
   /// `description` (possibly quoted), `display_name` under `maestro:`, body after.
-  static func parseFrontmatter(_ text: String) -> (name: String, displayName: String?, body: String)? {
+  static func parseFrontmatter(_ text: String) -> (name: String, displayName: String?, description: String?, body: String)? {
     guard text.hasPrefix("---") else { return nil }
     let lines = text.components(separatedBy: "\n")
     guard lines.count > 2 else { return nil }
     var name: String?
     var displayName: String?
+    var description: String?
     var inMaestro = false
     var end = 0
     for (index, line) in lines.enumerated() where index > 0 {
@@ -98,10 +101,11 @@ final class BotLibrary: ObservableObject {
         return value.isEmpty ? nil : String(value)
       }
       if isTopLevel, let found = scalar("name") { name = found }
+      if isTopLevel, let found = scalar("description") { description = found }
       if inMaestro, !isTopLevel, let found = scalar("display_name") { displayName = found }
     }
     guard end > 0, let name, !name.isEmpty else { return nil }
     let body = lines[(end + 1)...].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-    return (name, displayName, body)
+    return (name, displayName, description, body)
   }
 }
