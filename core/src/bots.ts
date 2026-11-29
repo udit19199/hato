@@ -21,14 +21,20 @@ export function loadBot(path: string): Bot {
   const { frontmatter, body } = parseFrontmatter<{
     name?: string;
     description?: string;
-    maestro?: { tools?: string[]; mcp?: Record<string, string[]> };
+    model?: string;
+    maestro?: { tools?: string[]; mcp?: Record<string, string[]>; model?: string };
   }>(readFileSync(path, "utf8"));
   if (!frontmatter.name) throw new Error(`bot file ${path}: frontmatter missing name`);
+  // A file with no maestro: key takes defaults: pi's built-in tools, no MCP,
+  // the core default model. "inherit" means the same as no model at all.
+  const model = frontmatter.maestro?.model
+    ?? (frontmatter.model && frontmatter.model !== "inherit" ? frontmatter.model : undefined);
   return {
     id: frontmatter.name,
     description: frontmatter.description ?? "",
-    tools: frontmatter.maestro?.tools ?? [],
+    tools: frontmatter.maestro?.tools,
     mcp: frontmatter.maestro?.mcp ?? {},
     instructions: body.trim(),
+    model,
   };
 }

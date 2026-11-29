@@ -8,7 +8,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { Core, type CoreEvent } from "./core.ts";
-import type { Bot } from "./bots.ts";
+import { loadBot, type Bot } from "./bots.ts";
 
 function argValue(flag: string): string | undefined {
   const i = process.argv.indexOf(flag);
@@ -32,10 +32,14 @@ mkdirSync(runsRoot, { recursive: true });
 const log = (msg: string) => console.error(`[server] ${msg}`);
 const send = (obj: Record<string, unknown>) => process.stdout.write(`${JSON.stringify(obj)}\n`);
 
-type BotSpec = { key: string; name: string; description: string; instructions: string; model?: string; skills?: string[] };
+// A bot arrives as { key, file }: the core reads the workspace bot file itself.
+// `skills` are extra absolute skill paths (the workspace's .agents/skills folder).
+// The inline form (name, description, instructions) is what the faux test hook uses.
+type BotSpec = { key: string; file?: string; name?: string; description?: string; instructions?: string; model?: string; skills?: string[] };
 const keyToName = new Map<string, string>();
 const nameToKey = new Map<string, string>();
-const botSpecs = new Map<string, BotSpec>();
+// The bots of the last `bots` op that loaded, by key.
+const loadedBots = new Map<string, Bot>();
 const threadMembers = new Map<string, string[]>();
 
 let defaultModel = "";
@@ -104,14 +108,23 @@ function requireCore(): Core {
 }
 
 function asBots(): Bot[] {
-  return [...botSpecs.values()].map((spec) => ({
-    id: spec.name,
-    description: spec.description,
-    instructions: spec.instructions,
-    model: spec.model,
-    skills: spec.skills,
-    mcp: {},
-  }));
+  return [...loadedBots.values()];
+}
+
+function toBot(spec: BotSpec): Bot {
+  if (!spec.file) {
+    return {
+      id: spec.name ?? spec.key,
+      description: spec.description ?? "",
+      instructions: spec.instructions ?? "",
+      model: spec.model,
+      skills: spec.skills,
+      mcp: {},
+    };
+  }
+  const bot = loadBot(spec.file);
+  if (spec.skills?.length) bot.skills = spec.skills;
+  return bot;
 }
 
 function handle(op: Record<string, unknown>): void {
@@ -133,12 +146,21 @@ function handle(op: Record<string, unknown>): void {
     case "bots": {
       keyToName.clear();
       nameToKey.clear();
-      botSpecs.clear();
+      loadedBots.clear();
       for (const raw of (op.bots as BotSpec[]) ?? []) {
-        botSpecs.set(raw.key, raw);
-        keyToName.set(raw.key, raw.name);
-        nameToKey.set(raw.name, raw.key);
+        // One bad file drops that bot only; the others still load.
+        let bot: Bot;
+        try {
+          bot = toBot(raw);
+        } catch (err) {
+          send({ ev: "error", message: err instanceof Error ? err.message : String(err) });
+          continue;
+        }
+        loadedBots.set(raw.key, bot);
+        keyToName.set(raw.key, bot.id);
+        nameToKey.set(bot.id, raw.key);
       }
+      log(`bots loaded (${loadedBots.size}): ${[...loadedBots.values()].map((b) => b.id).sort().join(", ")}`);
       core?.setBots(asBots());
       break;
     }
