@@ -135,7 +135,9 @@ struct ConversationSidebarView: View {
           .padding(.horizontal, 6)
         }
 
-      Divider()
+      Rectangle()
+        .fill(Color.primary.opacity(0.08))
+        .frame(height: 1)
       Button {
         NotificationCenter.default.post(name: .maestroSettings, object: nil)
       } label: {

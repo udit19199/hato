@@ -17,7 +17,7 @@ struct ChatView: View {
         ? conversation.memberIDs.map { name(of: $0) }.joined(separator: ", ")
         : (lead?.name ?? "Unavailable bot")
       let subtitle = conversation.isGroup
-        ? conversation.memberIDs.map { name(of: $0) }.joined(separator: ", ")
+        ? "\(conversation.memberIDs.count) bots"
         : (lead?.description ?? "")
       VStack(spacing: 0) {
         // Header: avatar, name, one-line description; Stop and the menu on the right.
@@ -67,10 +67,14 @@ struct ChatView: View {
             }
             Button("Clear Chat", role: .destructive) { store.deleteConversation(conversationID) }
           } label: {
-            Image(systemName: "ellipsis").font(.system(size: 13))
+            Image(systemName: "ellipsis")
+              .font(.system(size: 13))
+              .frame(width: 28, height: 28)
+              .contentShape(Rectangle())
           }
           .menuStyle(.borderlessButton)
-          .frame(width: 24)
+          .menuIndicator(.hidden)
+          .frame(width: 28)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
