@@ -84,6 +84,13 @@ enum Snapshot {
         render(AppShell(), name: "03-working-\(tag)", dark: dark, in: directory)
       }
       render(NewChatSheet(), name: "04-new-group-\(tag)", dark: dark, in: directory)
+      render(
+        ComposerView(
+          placeholder: "Message Luffy", isRunning: false, isDisabled: false,
+          text: .constant("Draft the plan for the offsite"), onStop: {}, onSend: {})
+        .padding()
+        .frame(width: 1100),
+        name: "07-composer-typed-\(tag)", dark: dark, in: directory)
       render(SettingsView(), name: "05-settings-\(tag)", dark: dark, in: directory)
       render(
         ContentUnavailableView(
@@ -102,8 +109,12 @@ enum Snapshot {
   private static func render<V: View>(_ view: V, name: String, dark: Bool, in directory: String) {
     // Off-screen there is no real window behind the root view, so paint the
     // window backdrop explicitly or translucent fills composite against nothing.
+    let scheme: ColorScheme = dark ? .dark : .light
+    NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
     let hosting = NSHostingView(rootView: view
       .frame(width: 1100, height: 720)
+      .preferredColorScheme(scheme)
+      .environment(\.colorScheme, scheme)
       .background(Color(nsColor: .windowBackgroundColor)))
     hosting.frame = NSRect(x: 0, y: 0, width: 1100, height: 720)
     hosting.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
