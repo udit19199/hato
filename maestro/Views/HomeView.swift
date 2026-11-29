@@ -9,7 +9,7 @@ struct HomeView: View {
     VStack(alignment: .leading, spacing: 20) {
       Text("Maestro").font(.largeTitle).fontWeight(.semibold)
       Text("Choose a bot and start a conversation.").foregroundStyle(.secondary)
-      if let error = bots.loadError { Text(error).foregroundStyle(.red) }
+      if let empty = bots.emptyMessage { Text(empty).foregroundStyle(.secondary) }
       ForEach(bots.bots) { bot in
         Button(bot.name) { store.createConversation(bot: bot) }
       }

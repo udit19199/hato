@@ -80,6 +80,10 @@ struct ChatView: View {
             if let id = conversation.messages.last?.id { proxy.scrollTo(id, anchor: .bottom) }
           }
         }
+        if bots.bot(id: conversation.botID) == nil {
+          // The messages stay readable; the composer below is disabled.
+          Text("This bot's file is gone").foregroundStyle(.secondary).padding(.top, 8)
+        }
         ComposerView(
           placeholder: conversation.isGroup
             ? "Message the group (type @Name to pick a bot)..." : "Message this bot...",

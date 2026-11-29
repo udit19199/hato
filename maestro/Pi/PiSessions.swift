@@ -33,8 +33,8 @@ final class PiSessions: ObservableObject {
   // per conversation, which is all the views read.
   private var coreRuns: [UUID: [Int: Run]] = [:]
 
-  /// The single-core-process path is the default; use_core false keeps the
-  /// one-pi-process-per-chat runtime untouched.
+  /// The single-core-process path is the default. use_core false no longer runs
+  /// anything: sendMessage answers with an error, because file bots need the core.
   var useCore: Bool {
     UserDefaults.standard.object(forKey: "use_core") == nil
       || UserDefaults.standard.bool(forKey: "use_core")
@@ -98,77 +98,29 @@ final class PiSessions: ObservableObject {
   ) async {
     let store = ConversationStore.shared
     let text = text?.trimmingCharacters(in: .whitespacesAndNewlines)
-    if useCore {
-      guard text?.isEmpty != true, let conversation = store.conversation(id: conversationID),
-        let text
-      else { return }
+    guard text?.isEmpty != true, let conversation = store.conversation(id: conversationID),
+      let text,
+      // A chat whose bot file is gone is read-only.
+      BotLibrary.shared.bot(id: conversation.botID) != nil
+    else { return }
+    store.appendMessage(
+      to: conversationID, message: StoredMessage(role: .user, content: text, botID: sender))
+    guard useCore else {
+      // Bots are workspace files that only the core loads; the per-chat pi
+      // runtime is not wired to them, and says so instead of doing nothing.
       store.appendMessage(
-        to: conversationID, message: StoredMessage(role: .user, content: text, botID: sender))
-      let speakers = speakers ?? Self.mentioned(in: text, conversation)
-      // Workspace skills resolve against the conversation's folder, so they are
-      // per thread; machine and bundled skills already went with the bots op.
-      var threadSkills: [UUID: [String]] = [:]
-      for member in conversation.memberIDs {
-        guard let bot = BotLibrary.shared.bot(id: member) else { continue }
-        let paths = bot.skills.compactMap { source -> String? in
-          guard case .workspace = source else { return nil }
-          return source.resolve(botID: bot.id, workspaceRoot: conversation.workingDirectory)
-        }
-        if !paths.isEmpty { threadSkills[member] = paths }
-      }
-      CoreClient.shared.send(
-        thread: conversationID, members: conversation.memberIDs,
-        cwd: conversation.workingDirectory, skills: threadSkills)
-      CoreClient.shared.post(thread: conversationID, text: text, author: sender, wake: speakers)
+        to: conversationID,
+        message: StoredMessage(
+          role: .assistant, content: "", botID: conversation.botID, status: .failed,
+          failure: "The per-chat pi runtime (use_core off) cannot run bots loaded from workspace files. "
+            + "Turn the core back on: defaults delete \(Bundle.main.bundleIdentifier ?? "uditagarwal.maestro") use_core"))
+      store.persistNow()
       return
     }
-    guard text?.isEmpty != true, !isRunning(conversationID: conversationID),
-      let conversation = store.conversation(id: conversationID)
-    else { return }
-    let speakers = speakers ?? Self.mentioned(in: text ?? "", conversation)
-    guard let bot = BotLibrary.shared.bot(id: speakers[0]) else { return }
-    let id = conversationID
-    if let text {
-      store.appendMessage(to: id, message: StoredMessage(role: .user, content: text, botID: sender))
-    }
-    if speakers.count > 1 {
-      inbox[id, default: []].insert(
-        Turn(text: nil, speakers: Array(speakers.dropFirst()), hops: hops), at: 0)
-    }
-    let prompt =
-      conversation.isGroup
-      ? Self.unseen(by: bot.id, in: store.conversation(id: id)!) : text ?? ""
-    let response = StoredMessage(
-      role: .assistant, content: "", botID: bot.id, status: .streaming)
-    runs[id] = Run(messageID: response.id, botID: bot.id, hops: hops)
-    store.appendMessage(to: id, message: response)
-    do {
-      let worker: PiRPC
-      if let existing = processes[id]?[bot.id], existing.process.isRunning {
-        worker = existing
-      } else {
-        worker = try PiRPC(
-          bot: bot, workingDirectory: conversation.workingDirectory, conversationID: id,
-          allowMCP: conversation.allowsMCP, inGroup: conversation.isGroup)
-        processes[id, default: [:]][bot.id] = worker
-        worker.onEvent = { [weak self, weak worker] event in
-          guard let self, self.processes[id]?[bot.id] === worker else { return }
-          self.receive(event, id: id)
-        }
-        worker.onFailure = { [weak self, weak worker] message in
-          guard let self, self.processes[id]?[bot.id] === worker else { return }
-          self.fail(id, message)
-        }
-        worker.onExit = { [weak self, weak worker] in
-          guard let self, self.processes[id]?[bot.id] === worker else { return }
-          self.processes[id]?[bot.id] = nil
-          guard self.runs[id]?.botID == bot.id else { return }
-          self.finish(id, status: .failed, failure: "Pi exited before completing the request.")
-        }
-        try worker.start()
-      }
-      try worker.send(.prompt(id: UUID().uuidString, message: prompt))
-    } catch { fail(id, error.localizedDescription) }
+    let speakers = speakers ?? Self.mentioned(in: text, conversation)
+    CoreClient.shared.send(
+      thread: conversationID, members: conversation.memberIDs, cwd: conversation.workingDirectory)
+    CoreClient.shared.post(thread: conversationID, text: text, author: sender, wake: speakers)
   }
   /// Group members @mentioned in `text`, in the order they appear; else the lead bot.
   /// Not private: the isolated check in scripts/BotChatsCheck.swift calls it.

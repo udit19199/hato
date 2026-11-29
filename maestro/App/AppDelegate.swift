@@ -5,6 +5,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         DispatchQueue.main.async { Self.activateMainWindow() }
     }
+    func applicationDidBecomeActive(_ notification: Notification) {
+        // Bot files are edited outside the app; pick up changes on return.
+        BotLibrary.shared.reload()
+    }
     func applicationWillTerminate(_ notification: Notification) {
         PiSessions.shared.stopAll()
         PiSettings.shared.cancel()

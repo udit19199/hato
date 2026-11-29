@@ -171,39 +171,23 @@ final class CoreClient {
 
   private func sendBots() {
     guard process?.isRunning == true else { return }
-    let bots: [[String: Any]] = BotLibrary.shared.bots.map { bot in
-      var spec: [String: Any] = [
-        "key": bot.id.uuidString,
-        "name": bot.name,
-        "description": String(bot.systemPrompt.split(separator: "\n", maxSplits: 1).first ?? "").prefix(120).description,
-        "instructions": bot.effectiveSystemPrompt,
-      ]
-      switch bot.execution {
-      case .pi(let provider, let model):
-        if let provider, !provider.isEmpty, !model.contains("/") {
-          spec["model"] = provider + "/" + model
-        } else {
-          spec["model"] = model
-        }
-      case .claudeCode, nil:
-        break
-      }
-      // Workspace skills resolve against the conversation folder, which CoreClient
-      // does not know at bot-send time; machine and bundled skills resolve here.
-      let paths = bot.skills.compactMap { $0.resolve(botID: bot.id, workspaceRoot: nil) }
-      if !paths.isEmpty { spec["skills"] = paths }
+    // The core reads each bot file itself; the app sends only where it is. Every
+    // bot also gets the workspace skills folder as a pi skill source.
+    let skills = BotLibrary.skillsDirectory.path
+    let hasSkills = FileManager.default.fileExists(atPath: skills)
+    let bots: [[String: Any]] = BotLibrary.shared.bots.compactMap { bot in
+      guard let file = bot.file else { return nil }
+      var spec: [String: Any] = ["key": bot.id.uuidString, "file": file.path]
+      if hasSkills { spec["skills"] = [skills] }
       return spec
     }
     write(["op": "bots", "bots": bots])
     botsSent = true
   }
 
-  func send(thread id: UUID, members: [UUID], cwd: String?, skills: [UUID: [String]] = [:]) {
+  func send(thread id: UUID, members: [UUID], cwd: String?) {
     var op: [String: Any] = ["op": "thread", "thread": id.uuidString, "members": members.map(\.uuidString)]
     if let cwd { op["cwd"] = cwd }
-    if !skills.isEmpty {
-      op["skills"] = Dictionary(uniqueKeysWithValues: skills.map { ($0.key.uuidString, $0.value) })
-    }
     do {
       try ensureRunning()
       threadConfigs[id.uuidString] = op

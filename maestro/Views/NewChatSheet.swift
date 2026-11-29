@@ -25,7 +25,7 @@ struct NewChatSheet: View {
         .font(.subheadline)
         .foregroundStyle(.secondary)
 
-      if let error = bots.loadError { Text(error).foregroundStyle(.red) }
+      if let empty = bots.emptyMessage { Text(empty).foregroundStyle(.secondary) }
 
       ForEach(bots.bots) { bot in
         Toggle(
@@ -57,7 +57,10 @@ struct NewChatSheet: View {
         .buttonStyle(.borderedProminent)
       }
     }
-    .onAppear { picked = bots.bots.first.map { [$0.id] } ?? [] }
+    .onAppear {
+      bots.reload()
+      picked = bots.bots.first.map { [$0.id] } ?? []
+    }
     .padding(24)
     .frame(width: 480)
   }

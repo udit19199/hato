@@ -59,19 +59,13 @@ final class ConversationStore: ObservableObject {
           // Earlier shapes already stored the bot reference; only the key is old.
           records[index]["botID"] = records[index]["agentID"]
         } else {
-          let bot: BotDefinition
-          if let saved = records[index]["agent"] ?? records[index]["customAgent"] {
-            bot = try JSONDecoder().decode(
-              BotDefinition.self, from: JSONSerialization.data(withJSONObject: saved))
-          } else {
-            let oldType = records[index]["agentType"] as? String ?? "default"
-            let name = oldType == "default" ? "General" : oldType.capitalized
-            bot = BotDefinition(
-              name: name,
-              systemPrompt:
-                "You are the user's \(name) assistant. Use only the tools available in this session.")
-          }
-          records[index]["botID"] = try BotLibrary.shared.importBot(bot).uuidString
+          // Chats older than the bot store carried their bot inline. Bots are
+          // workspace files now, so the chat points at the file bot of that name;
+          // when there is none the chat opens read-only.
+          let saved = (records[index]["agent"] ?? records[index]["customAgent"]) as? [String: Any]
+          let oldType = records[index]["agentType"] as? String ?? "default"
+          let name = saved?["name"] as? String ?? (oldType == "default" ? "General" : oldType)
+          records[index]["botID"] = BotLibrary.idFor(name: name.lowercased()).uuidString
         }
       }
       if records[index]["allowsMCP"] == nil {
@@ -140,7 +134,10 @@ final class ConversationStore: ObservableObject {
 
   @discardableResult
   func createConversation(bot: BotDefinition, extraBotIDs: [UUID] = []) -> Conversation {
-    let conversation = Conversation(title: "New Chat", botID: bot.id, extraBotIDs: extraBotIDs)
+    // New chats work in the workspace folder.
+    let conversation = Conversation(
+      title: "New Chat", botID: bot.id, extraBotIDs: extraBotIDs,
+      workingDirectory: BotLibrary.workspace.path)
     conversations.insert(conversation, at: 0)
     selectedConversationID = conversation.id
     scheduleSave()

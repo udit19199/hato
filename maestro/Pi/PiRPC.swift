@@ -78,14 +78,9 @@ final class PiRPC {
         ? "" : "\n\nOther bots you can hand work to with message_bot: " + others.joined(separator: ", ")
       args += [
         "--session-dir", sessions.path, "--session-id", session,
-        "--append-system-prompt", bot.effectiveSystemPrompt + roster,
+        "--append-system-prompt", bot.systemPrompt + roster,
         "--model", modelFlag,
       ]
-      for source in bot.skills {
-        if let path = source.resolve(botID: bot.id, workspaceRoot: workingDirectory) {
-          args += ["--skill", path]
-        }
-      }
     } else {
       args += ["--no-session"]
     }
