@@ -22,7 +22,7 @@ Each "Done when" is checked with the real Captains (decision D20).
 ## 2. Migrating data
 
 - `conversations.json` → threads (direct or group, by member count) and messages, one episode each, marked imported.
-- `bots/<id>/definition.json` → a bot file in the workspace's `.agents/bots/`; the old files are copied to `~/Workspace/local/hato/backup-<date>/` first. There is no ledger to migrate.
+- `bots/<id>/definition.json` → a bot file in the workspace's `.agents/bots/`; the old files are copied to `~/Workspace/hato/backup-<date>/` first. There is no ledger to migrate.
 - Old pi session folders are not carried over. The first new message in an imported thread opens a new episode with a carry-over built from the imported transcript.
 - `mail.json` app password → Keychain, then the file is removed (after the user's yes).
 

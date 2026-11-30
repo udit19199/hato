@@ -31,7 +31,7 @@ const token = creds.origins["https://api.excalidraw.com"]?.accessToken;
 if (!token) throw new Error("no excalidraw token; run `excalidraw login`");
 
 const iso = new Date().toISOString().replace(/[:.]/g, "-");
-const outParent = argValue("--out") ?? join(homedir(), "Workspace/local/hato/bench-2026-11-28");
+const outParent = argValue("--out") ?? join(homedir(), "Workspace/hato/bench-2026-11-28");
 const runDir = join(outParent, `learning-${mode}-${iso}`);
 mkdirSync(join(runDir, "agent"), { recursive: true });
 

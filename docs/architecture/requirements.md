@@ -65,7 +65,7 @@ Measured on an M-series Mac with 24 GB. The design file for the shell (`docs/DES
 
 Each is a claim the design depends on that nobody has tested yet. operations.md §6 lists the test for each.
 
-Spikes run 28 Nov 2026 on pi 1.2.0, Node 26.13.1, scripts in `~/Workspace/local/hato/spikes-2026-11-28/`.
+Spikes run 28 Nov 2026 on pi 1.2.0, Node 26.13.1, scripts in `~/Workspace/hato/spikes-2026-11-28/`.
 
 | # | Assumption | Result |
 |---|---|---|
@@ -78,7 +78,7 @@ Spikes run 28 Nov 2026 on pi 1.2.0, Node 26.13.1, scripts in `~/Workspace/local/
 
 ## 7. Core rules that came out of testing
 
-Tested 28 Nov 2026 with two bots (Nami reads two job postings and hands the skill gaps to Jinbei; Jinbei builds a learning plan in Excalidraw over its MCP server), Grok through Relay, each board read back from Excalidraw and checked by a program. Code in `core/bench/`, results in `~/Workspace/local/hato/bench-2026-11-28/`. One model and one tool server, so the numbers are a first reading.
+Tested 28 Nov 2026 with two bots (Nami reads two job postings and hands the skill gaps to Jinbei; Jinbei builds a learning plan in Excalidraw over its MCP server), Grok through Relay, each board read back from Excalidraw and checked by a program. Code in `core/bench/`, results in `~/Workspace/hato/bench-2026-11-28/`. One model and one tool server, so the numbers are a first reading.
 
 | Rule in the core | Why | Measured |
 |---|---|---|

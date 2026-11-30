@@ -17,7 +17,7 @@ const [provider, ...rest] = modelSpec.split("/");
 const modelId = rest.join("/");
 
 const iso = new Date().toISOString().replace(/[:.]/g, "-");
-const outDir = join(homedir(), `Workspace/local/hato/bench-2026-11-28/handoff-${iso}`);
+const outDir = join(homedir(), `Workspace/hato/bench-2026-11-28/handoff-${iso}`);
 mkdirSync(outDir, { recursive: true });
 const resultsPath = join(outDir, "results.jsonl");
 

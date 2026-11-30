@@ -18,7 +18,7 @@ for (const m of MODES) {
 }
 
 const iso = new Date().toISOString().replace(/[:.]/g, "-");
-const suiteDir = join(homedir(), `Workspace/local/hato/bench-2026-11-28/fair-${iso}`);
+const suiteDir = join(homedir(), `Workspace/hato/bench-2026-11-28/fair-${iso}`);
 mkdirSync(suiteDir, { recursive: true });
 
 writeFileSync(
