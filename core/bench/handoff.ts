@@ -17,11 +17,11 @@ const [provider, ...rest] = modelSpec.split("/");
 const modelId = rest.join("/");
 
 const iso = new Date().toISOString().replace(/[:.]/g, "-");
-const outDir = join(homedir(), `Workspace/local/staff/bench-2026-11-28/handoff-${iso}`);
+const outDir = join(homedir(), `Workspace/local/hato/bench-2026-11-28/handoff-${iso}`);
 mkdirSync(outDir, { recursive: true });
 const resultsPath = join(outDir, "results.jsonl");
 
-const modelsPath = join(homedir(), "Library/Application Support/Staff/pi/agent/models.json");
+const modelsPath = join(homedir(), "Library/Application Support/Hato/pi/agent/models.json");
 const nami = loadBot(new URL("./learning/nami.md", import.meta.url).pathname);
 const jinbeiFile = loadBot(new URL("./learning/jinbei.md", import.meta.url).pathname);
 const jinbei = {

@@ -1,10 +1,10 @@
 # Design
 
-Owner: Staff · Staff design. Rewritten 15 Nov 2026 from `main` at `3444e9b`. The old version is in `docs/DESIGN.md.bak-15-11-2026`. Architecture lives in `docs/architecture/`; this file describes behaviour and screens, not widgets.
+Owner: Hato · Hato design. Rewritten 15 Nov 2026 from `main` at `3444e9b`. The old version is in `docs/DESIGN.md.bak-15-11-2026`. Architecture lives in `docs/architecture/`; this file describes behaviour and screens, not widgets.
 
 **Changed 27 Nov 2026:** labels, archive, drafts and calendar changes without guests now run without asking, with receipts and undo (`docs/architecture/permissions.md`). The approval queue below holds only actions other people see (sends, invites, replies) and permanent ones. Where this file says those reversible actions need approval, permissions.md wins.
 
-Staff has one daily use: bots read Udit's Gmail and the Mac's calendars, propose what to do, and do nothing that sends, drafts, labels or changes an event until he approves it. Everything below serves that loop. If a screen or control does not help it, it is cut (section 8).
+Hato has one daily use: bots read Udit's Gmail and the Mac's calendars, propose what to do, and do nothing that sends, drafts, labels or changes an event until he approves it. Everything below serves that loop. If a screen or control does not help it, it is cut (section 8).
 
 Marks used in this file:
 
@@ -29,13 +29,13 @@ The Desk is one chat per day, titled by date ("Sun 15 Nov"). A new day starts a 
 
 ### 2.1 Morning (about 5 minutes)
 
-1. **He opens Staff**: clicks the menu bar icon, presses the global shortcut ⌥Space [stack], or switches to the window. The menu bar icon already shows a number if anything waits on him (for example `3`).
+1. **He opens Hato**: clicks the menu bar icon, presses the global shortcut ⌥Space [stack], or switches to the window. The menu bar icon already shows a number if anything waits on him (for example `3`).
 2. **He sees Today first.** It paints from the last saved snapshot in one frame, then updates live. Top to bottom: *Waiting for you* (approvals), *Needs you* (mail only he can handle), *Working* (bots running now), *Done today* (receipts). The composer sits at the bottom, addressed to Mail.
 3. **He runs the sweep**: ⌘R, or the Sweep button. This sends the saved sweep prompt to Mail in today's Desk. (Whether the sweep also runs on its own at set times is a question for Udit; see section 10.)
 4. **The sweep streams into Today's Working row**: "Mail: Searching mail, unread in inbox (23)", then "Reading 6 messages", then "Calendar: Checking Tue 18 Nov". He does not have to watch. Each proposal joins *Waiting for you* as soon as the bot makes it.
 5. **The sweep ends with a short reply in the Desk.** Today shows its first line under Done: "Mail: 3 to approve, 2 need you, 14 newsletters to archive."
 6. **He clears the queue with the keyboard** (section 2.2). This usually takes seconds per item.
-7. **He handles *Needs you* items** (for example "HDFC asks for KYC documents by 30 Nov, only you can upload"). Each has *Open in Gmail* (O) and *Done* (X). Staff never acts on these.
+7. **He handles *Needs you* items** (for example "HDFC asks for KYC documents by 30 Nov, only you can upload"). Each has *Open in Gmail* (O) and *Done* (X). Hato never acts on these.
 
 ### 2.2 Approving, editing, denying
 
@@ -83,7 +83,7 @@ If the lead keeps blocking `confirm` instead, the same UI still works: the queue
 
 ### 2.6 Evening
 
-He opens Today, clears what is left, and closes the window. Staff stays in the menu bar. Approvals left open stay open; nothing runs without him.
+He opens Today, clears what is left, and closes the window. Hato stays in the menu bar. Approvals left open stay open; nothing runs without him.
 
 ## 3. Screens
 
@@ -205,7 +205,7 @@ Changing the model applies to the next run of each chat. It does not stop runnin
 
 ### 3.6 Menu bar
 
-Icon with the number of items waiting (approvals plus *Needs you*), or no number. Its menu: the first 5 waiting items (choosing one opens Today with it selected), then Open Staff, Sweep now, Settings, Quit.
+Icon with the number of items waiting (approvals plus *Needs you*), or no number. Its menu: the first 5 waiting items (choosing one opens Today with it selected), then Open Hato, Sweep now, Settings, Quit.
 
 ### 3.7 ⌘K switcher
 
@@ -253,11 +253,11 @@ Each error says what failed, in his words, and offers one fix. Red is used only 
 | Model error (rate limit, bad model, context too long) | Under the failed reply | "The model refused the request: rate limit." | Retry; Choose another model |
 | Gmail login refused | Bar plus the Gmail row in Settings | "Gmail refused the app password." | Open Settings |
 | No internet | Bar | "Offline. Mail and model calls will fail until the connection is back." | None; the bar clears itself |
-| Calendar not allowed | Calendar step in the chat, and the Settings row | "Staff is not allowed to read your calendars." | Open System Settings |
+| Calendar not allowed | Calendar step in the chat, and the Settings row | "Hato is not allowed to read your calendars." | Open System Settings |
 | Approved change failed | The receipt in *Done today* | "Could not send: SMTP timed out." | Retry (runs the same stored call; no new approval needed within 1 hour) |
 | Bot process crashed | Under the reply | "Mail stopped unexpectedly." | Retry |
-| Core crashed | Bar | "Restarting Staff..." then gone | Automatic, up to 3 times; then "Staff's core keeps stopping" with Show log |
-| Run interrupted by quit | Under the reply on next launch | "Stopped when Staff quit. This reply is incomplete." | Retry |
+| Core crashed | Bar | "Restarting Hato..." then gone | Automatic, up to 3 times; then "Hato's core keeps stopping" with Show log |
+| Run interrupted by quit | Under the reply on next launch | "Stopped when Hato quit. This reply is incomplete." | Retry |
 
 ### 4.5 Offline
 
@@ -271,7 +271,7 @@ The whole daily flow works without the mouse.
 
 | Where | Key | Action |
 |---|---|---|
-| Anywhere | ⌥Space [stack] | Show or hide Staff (global) |
+| Anywhere | ⌥Space [stack] | Show or hide Hato (global) |
 | Anywhere | ⌘1 | Today |
 | Anywhere | ⌘2 | Today's Desk |
 | Anywhere | ⌘K | Switcher |
@@ -332,7 +332,7 @@ This is the list the lead turns into the core-to-shell protocol. Field names are
 | `run_finished` | run id, status `completed|failed|stopped|interrupted`, final text, error kind (`relay_down|model|tool|crash|quit`), error text, retryable | Final state |
 | `handoff_blocked` | run id, to, reason `hop_limit|unknown_bot` | Stop line |
 
-The human label for each tool comes from the tool itself (`staff-pi.ts` knows "search", "read", the query) [core]. The shell never builds sentences from raw arguments.
+The human label for each tool comes from the tool itself (`hato-pi.ts` knows "search", "read", the query) [core]. The shell never builds sentences from raw arguments.
 
 ### 6.4 Proposals (approvals)
 
@@ -365,7 +365,7 @@ The shell sends:
 
 ### 6.5 Flags (mail waiting on him)
 
-A new bot tool, `flag_for_udit`, with no approval because it changes nothing outside Staff [core] [lead]. It turns "you need to upload your KYC documents" from a sentence buried in a reply into a row he can act on.
+A new bot tool, `flag_for_udit`, with no approval because it changes nothing outside Hato [core] [lead]. It turns "you need to upload your KYC documents" from a sentence buried in a reply into a row he can act on.
 
 | Event | Fields |
 |---|---|
@@ -384,7 +384,7 @@ Proposals and their state, flags, receipts for the last 7 days, and holds in pro
 
 ## 7. Perceived performance
 
-Targets are for Udit's Mac (M-series, 24 GB) with Staff in normal use. Each target has a measurement so build can check it. "Frame" means one display refresh (16.7 ms at 60 Hz, 8.3 ms at 120 Hz).
+Targets are for Udit's Mac (M-series, 24 GB) with Hato in normal use. Each target has a measurement so build can check it. "Frame" means one display refresh (16.7 ms at 60 Hz, 8.3 ms at 120 Hz).
 
 ### 7.1 Must appear at once
 
@@ -404,7 +404,7 @@ Targets are for Udit's Mac (M-series, 24 GB) with Staff in normal use. Each targ
 
 | What | Target |
 |---|---|
-| First word on screen after Return | Relay's time to first token plus under 150 ms of Staff overhead. Build measures both parts separately. Today a new chat adds 210 to 460 ms for pi to start (`architecture/current-state.md` §2); that must go (a warm session or the single core) |
+| First word on screen after Return | Relay's time to first token plus under 150 ms of Hato overhead. Build measures both parts separately. Today a new chat adds 210 to 460 ms for pi to start (`architecture/current-state.md` §2); that must go (a warm session or the single core) |
 | Model text | Painted at most once per frame. While streaming a 2,000-word reply into a 200-message chat: no frame over 16.7 ms, and Instruments' hitch time under 5 ms per second |
 | Tool lines | Appear when the tool starts, not when it ends |
 | Proposals | Join the queue when the bot makes them, not at the end of the run |
@@ -454,7 +454,7 @@ The memory targets assume the single core (`architecture/system.md`). With one p
 | New Chat sheet (toggle 1 to 6 bots) | Remove. The Desk and each bot's chat exist already; ⌘K reaches them | He does not build groups day to day |
 | Bot picker in the chat header (change a chat's bot) | Remove | It restarts sessions and mixes contexts; the daily use has two fixed bots |
 | Group member editor in the chat header | Remove from the UI (keep in the core) | Desk members are fixed |
-| Settings > Providers (API key and sign-in per provider) | Remove | Relay owns providers. Staff only picks a model |
+| Settings > Providers (API key and sign-in per provider) | Remove | Relay owns providers. Hato only picks a model |
 | Settings > MCP servers (Notion connect) | Remove [lead] | Notion is not part of the mail and calendar loop. `PRODUCT.md` still lists it; the lead decides |
 | "Refresh providers" button | Remove | The model list loads when Settings opens |
 | Settings model change stops every chat | Change: applies to the next run | Stopping work for a setting is a surprise |
@@ -475,15 +475,15 @@ The memory targets assume the single core (`architecture/system.md`). With one p
 | Menu bar icon with a number | `NSStatusItem` in Swift; tray title text in Tauri or Rust. A webview tray menu may not take keyboard focus the same way |
 | Painting from a saved snapshot under 400 ms cold | Easy in a native shell. A webview shell must also load its engine and bundle; measure it before choosing |
 | Streaming text without dropped frames | SwiftUI `Text` re-lays out the whole string; it needs the block split (7.2) or a TextKit view. A webview appends to the DOM cheaply but costs more memory |
-| EventKit and the Calendars permission | Needs native code signed as the app (`uditagarwal.staff`) in any stack; the permission belongs to the app that asks |
+| EventKit and the Calendars permission | Needs native code signed as the app (`uditagarwal.hato`) in any stack; the permission belongs to the app that asks |
 | Keyboard focus rules (2.2, 5) | Native focus handling differs between AppKit, SwiftUI and the web; single-letter keys need a focus model the toolkit can enforce |
 | VoiceOver | Free with native controls; manual (ARIA) in a webview |
 | Network status | `NWPathMonitor` in Swift; a system configuration crate in Rust |
 | Gmail app password storage | Today a mode 600 file; Keychain is better and is native in any stack |
 
-## 10. Open question for Udit (sent to the chief of staff)
+## 10. Open question for Udit (sent to the chief of hato)
 
-**Should the sweep run by itself?** Option 1 (recommended): Staff runs the sweep at 09:00 and 18:00 IST while it is open, so approvals wait for him when he looks. It only reads mail and proposes; nothing runs without approval, and it costs two model runs a day. Option 2: only when he presses ⌘R.
+**Should the sweep run by itself?** Option 1 (recommended): Hato runs the sweep at 09:00 and 18:00 IST while it is open, so approvals wait for him when he looks. It only reads mail and proposes; nothing runs without approval, and it costs two model runs a day. Option 2: only when he presses ⌘R.
 
 ## 11. Look
 

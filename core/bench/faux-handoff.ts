@@ -8,7 +8,7 @@ import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { Core, HOP_LIMIT } from "../src/core.ts";
 import type { Bot } from "../src/bots.ts";
 
-const dir = mkdtempSync(join(tmpdir(), "staff-faux-"));
+const dir = mkdtempSync(join(tmpdir(), "hato-faux-"));
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "m", contextWindow: 10_000_000 }], tokensPerSecond: 1e9 });
 const runtime = await ModelRuntime.create({ modelsPath: null, authPath: join(dir, "auth.json"), allowModelNetwork: false });
@@ -125,7 +125,7 @@ async function mentionCore(dirX: string, replyStyle: "mention" | "plain") {
 }
 
 // (a) alpha's final text "@beta do x" wakes beta with that text in its prompt.
-const dirA = mkdtempSync(join(tmpdir(), "staff-faux-a-"));
+const dirA = mkdtempSync(join(tmpdir(), "hato-faux-a-"));
 const coreA = await mentionCore(dirA, "mention");
 coreA.post("t", "user", "@alpha start");
 await coreA.idle("t");
@@ -139,7 +139,7 @@ check("no mention: alpha ran exactly once", alphaRuns.length === 1, `runs: ${alp
 coreA.dispose();
 
 // (b) at the hop limit a mention wakes nobody.
-const dirB = mkdtempSync(join(tmpdir(), "staff-faux-b-"));
+const dirB = mkdtempSync(join(tmpdir(), "hato-faux-b-"));
 const coreB = await mentionCore(dirB, "mention");
 coreB.thread("t").hops = HOP_LIMIT;
 coreB.post("t", "user", "@alpha start");
@@ -148,7 +148,7 @@ check("hop limit: beta never ran", coreB.runs.filter((r) => r.bot === "beta").le
 coreB.dispose();
 
 // (c2) a final text without a mention wakes nobody even below the limit.
-const dirC = mkdtempSync(join(tmpdir(), "staff-faux-c-"));
+const dirC = mkdtempSync(join(tmpdir(), "hato-faux-c-"));
 const coreC = await mentionCore(dirC, "plain");
 coreC.post("t", "user", "@alpha start");
 await coreC.idle("t");
@@ -158,7 +158,7 @@ coreC.dispose();
 
 // ---- Repeat-failure guard scenarios. ----
 // (d) an exact failing call repeated is blocked without executing again.
-const dirD = mkdtempSync(join(tmpdir(), "staff-faux-d-"));
+const dirD = mkdtempSync(join(tmpdir(), "hato-faux-d-"));
 {
   const fauxD = fauxProvider({ provider: "faux", models: [{ id: "m", contextWindow: 10_000_000 }], tokensPerSecond: 1e9 });
   const runtimeD = await ModelRuntime.create({ modelsPath: null, authPath: join(dirD, "auth.json"), allowModelNetwork: false });
@@ -193,7 +193,7 @@ const dirD = mkdtempSync(join(tmpdir(), "staff-faux-d-"));
 }
 
 // (e) three turns of only failing calls abort the run with the guard error.
-const dirE = mkdtempSync(join(tmpdir(), "staff-faux-e-"));
+const dirE = mkdtempSync(join(tmpdir(), "hato-faux-e-"));
 {
   const fauxE = fauxProvider({ provider: "faux", models: [{ id: "m", contextWindow: 10_000_000 }], tokensPerSecond: 1e9 });
   const runtimeE = await ModelRuntime.create({ modelsPath: null, authPath: join(dirE, "auth.json"), allowModelNetwork: false });
@@ -224,7 +224,7 @@ const dirE = mkdtempSync(join(tmpdir(), "staff-faux-e-"));
 }
 
 // (f) one turn with 6 failing calls followed by a successful turn completes normally.
-const dirF = mkdtempSync(join(tmpdir(), "staff-faux-f-"));
+const dirF = mkdtempSync(join(tmpdir(), "hato-faux-f-"));
 {
   const fauxF = fauxProvider({ provider: "faux", models: [{ id: "m", contextWindow: 10_000_000 }], tokensPerSecond: 1e9 });
   const runtimeF = await ModelRuntime.create({ modelsPath: null, authPath: join(dirF, "auth.json"), allowModelNetwork: false });
@@ -264,7 +264,7 @@ const dirF = mkdtempSync(join(tmpdir(), "staff-faux-f-"));
 
 // --- members / per-bot model / setBots / stop (app core features) ---
 {
-  const dirM = mkdtempSync(join(tmpdir(), "staff-faux-members-"));
+  const dirM = mkdtempSync(join(tmpdir(), "hato-faux-members-"));
   const fauxM = fauxProvider({ provider: "faux", models: [{ id: "m", contextWindow: 10_000_000 }, { id: "m2", contextWindow: 10_000_000 }], tokensPerSecond: 1e9 });
   const runtimeM = await ModelRuntime.create({ modelsPath: null, authPath: join(dirM, "auth.json"), allowModelNetwork: false });
   runtimeM.registerNativeProvider(fauxM.provider);
@@ -309,7 +309,7 @@ const dirF = mkdtempSync(join(tmpdir(), "staff-faux-f-"));
   check("setBots: removed bot never wakes", coreM.runs.filter((r) => r.bot === "gamma").length === 1);
 
   // stop: aborts the thread's running bots
-  const dirS = mkdtempSync(join(tmpdir(), "staff-faux-stop-"));
+  const dirS = mkdtempSync(join(tmpdir(), "hato-faux-stop-"));
   const fauxS = fauxProvider({ provider: "faux", models: [{ id: "m", contextWindow: 10_000_000 }], tokensPerSecond: 300 });
   const runtimeS = await ModelRuntime.create({ modelsPath: null, authPath: join(dirS, "auth.json"), allowModelNetwork: false });
   runtimeS.registerNativeProvider(fauxS.provider);

@@ -1,4 +1,4 @@
-// Staff domain types: the shapes the core stores and the protocol carries.
+// Hato domain types: the shapes the core stores and the protocol carries.
 // The core defines these in TypeBox with the same names and fields; this file is the reviewed spec.
 
 // ---------- Identity ----------
@@ -55,7 +55,7 @@ export interface ModelRef {
 
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
 
-/** Built-in tool groups a bot may use. Staff tools (memory, ledger, message_bot) are always on. */
+/** Built-in tool groups a bot may use. Hato tools (memory, ledger, message_bot) are always on. */
 export interface BotToolSet {
   files: boolean; // pi read, write, edit, ls, find, grep inside workDir
   shell: boolean; // pi bash; effect class "exec"
@@ -228,7 +228,7 @@ export interface ToolCall {
 
 /**
  * How far a tool call reaches. permissions.md §2 defines each class and lists the tools in it.
- * read: changes nothing. local: changes only Staff (memory, ledger). own: reversible change to the
+ * read: changes nothing. local: changes only Hato (memory, ledger). own: reversible change to the
  * user's own data (label, archive, draft, event with no guests). outward: other people can see it
  * (send, invite, reply, post). destructive: cannot be undone (permanent delete). exec: arbitrary code.
  */

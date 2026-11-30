@@ -4,8 +4,8 @@ import Foundation
 struct BotChatsCheck {
   @MainActor static func main() async throws {
     let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent("Staff")
-    precondition(base.path.hasPrefix("/tmp/staff-bot-chats."), "Run through check-bot-chats.sh")
+      .appendingPathComponent("Hato")
+    precondition(base.path.hasPrefix("/tmp/hato-bot-chats."), "Run through check-bot-chats.sh")
     try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
     let storage = base.appendingPathComponent("conversations.json")
     let first = BotDefinition(name: "First", systemPrompt: "First instructions")
@@ -204,7 +204,7 @@ struct BotChatsCheck {
     precondition(
       receivedModels, "The installed pi must return a typed model catalog within 10 seconds")
     let isolated = store.createConversation(bot: first)
-    await PiSessions.shared.sendMessage(conversationID: isolated.id, text: "/staff-providers")
+    await PiSessions.shared.sendMessage(conversationID: isolated.id, text: "/hato-providers")
     PiSessions.shared.stopConversation(isolated.id)
     precondition(!PiSessions.shared.isRunning(conversationID: isolated.id))
     let terminal = store.conversation(id: isolated.id)!.messages.last!
@@ -222,7 +222,7 @@ struct BotChatsCheck {
     let planner = store.createConversation(bot: BotLibrary.shared.bot(id: plannerID)!)
     await PiSessions.shared.sendMessage(
       conversationID: planner.id,
-      text: "Use message_bot once to ask Writer for a one-line launch post for Staff. Then reply: asked.")
+      text: "Use message_bot once to ask Writer for a one-line launch post for Hato. Then reply: asked.")
     var writerChat: Conversation?
     for _ in 0..<1200 {
       writerChat = store.conversations.first { $0.botID == writerID }
@@ -245,7 +245,7 @@ struct BotChatsCheck {
     let group = store.createConversation(
       bot: BotLibrary.shared.bot(id: hostID)!, extraBotIDs: [criticID])
     await PiSessions.shared.sendMessage(
-      conversationID: group.id, text: "@Critic rate the name Staff in five words.")
+      conversationID: group.id, text: "@Critic rate the name Hato in five words.")
     for _ in 0..<600 {
       if !PiSessions.shared.isRunning(conversationID: group.id) { break }
       try await Task.sleep(nanoseconds: 100_000_000)

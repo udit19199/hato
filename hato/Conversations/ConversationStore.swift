@@ -1,6 +1,6 @@
 //
 //  ConversationStore.swift
-//  staff
+//  hato
 //
 //  Created by Udit Agarwal on 01/07/26.
 //
@@ -23,8 +23,8 @@ final class ConversationStore: ObservableObject {
       for: .applicationSupportDirectory, in: .userDomainMask
     ).first
     let base =
-      appSupport?.appendingPathComponent("Staff", isDirectory: true)
-      ?? FileManager.default.temporaryDirectory.appendingPathComponent("Staff", isDirectory: true)
+      appSupport?.appendingPathComponent("Hato", isDirectory: true)
+      ?? FileManager.default.temporaryDirectory.appendingPathComponent("Hato", isDirectory: true)
     try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
     return base
   }

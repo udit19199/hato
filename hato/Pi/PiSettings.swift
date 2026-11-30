@@ -72,7 +72,7 @@ final class PiSettings: ObservableObject {
     else { return }
     loginFailed = false
     startRequest(
-      .prompt(id: "login", message: "/staff-connect " + provider + " " + method.rawValue),
+      .prompt(id: "login", message: "/hato-connect " + provider + " " + method.rawValue),
       status: "Follow the provider sign-in steps.")
   }
 
@@ -103,7 +103,7 @@ final class PiSettings: ObservableObject {
       status = "Could not save the mail settings."
       return
     }
-    startRequest(.prompt(id: "mail", message: "/staff-mail-check"), status: "Checking with Gmail...")
+    startRequest(.prompt(id: "mail", message: "/hato-mail-check"), status: "Checking with Gmail...")
   }
   func refreshMail() {
     let saved = (try? Data(contentsOf: Self.mailFile)).flatMap {
@@ -121,7 +121,7 @@ final class PiSettings: ObservableObject {
   }
   func refreshProviders() {
     startRequest(
-      .prompt(id: "providers", message: "/staff-providers"),
+      .prompt(id: "providers", message: "/hato-providers"),
       status: "Loading providers...")
   }
 
@@ -162,10 +162,10 @@ final class PiSettings: ObservableObject {
         if event.method == "select" {
           kind = .select(event.options ?? [])
         } else {
-          kind = title == "staff.secret" ? .secret : .text
+          kind = title == "hato.secret" ? .secret : .text
         }
         inputRequest = InputRequest(
-          id: id, title: title == "staff.secret" ? "API key" : title, kind: kind)
+          id: id, title: title == "hato.secret" ? "API key" : title, kind: kind)
       } else if event.method == "notify", let message = event.message?.text {
         let data = Data(message.utf8)
         if let list = try? JSONDecoder().decode(ProviderList.self, from: data) {

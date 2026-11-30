@@ -6,7 +6,7 @@ Isolated logic proof. No app launch, no real data touched.
 
 - `selection`: bot store loads and selects.
 - `migration`: old embedded chat definitions move into the store.
-- `live-catalog`: pi answers `/maestro-providers` and a stop round trip.
+- `live-catalog`: pi answers `/hato-providers` and a stop round trip.
 
 ## How to get to it (user POV)
 
@@ -18,10 +18,10 @@ Isolated logic proof. No app launch, no real data touched.
 Preconditions: none beyond a checkout. Temp home is built in.
 
 - Action: run the isolated check.
-  - Command: `mkdir -p /tmp/verify-maestro; VERIFY_DIR="$(mktemp -d /tmp/verify-maestro/XXXXXX)"; bash scripts/check-bot-chats.sh 2>&1 | tee "$VERIFY_DIR/check.log"; echo "$VERIFY_DIR"`
+  - Command: `mkdir -p /tmp/verify-hato; VERIFY_DIR="$(mktemp -d /tmp/verify-hato/XXXXXX)"; bash scripts/check-bot-chats.sh 2>&1 | tee "$VERIFY_DIR/check.log"; echo "$VERIFY_DIR"`
   - Result: stdout shows `PASS:` lines through the live pi step. If pi runtime is missing the script traps; stop as blocked, do not proceed to the app.
 - Action: keep the evidence.
-  - Command: `VERIFY_DIR="$(mktemp -d /tmp/verify-maestro/XXXXXX)"; bash scripts/check-bot-chats.sh 2>&1 | tee "$VERIFY_DIR/check.log"; echo "$VERIFY_DIR"`
+  - Command: `VERIFY_DIR="$(mktemp -d /tmp/verify-hato/XXXXXX)"; bash scripts/check-bot-chats.sh 2>&1 | tee "$VERIFY_DIR/check.log"; echo "$VERIFY_DIR"`
   - Result: `check.log` kept under its run dir.
 
 ## Gotchas

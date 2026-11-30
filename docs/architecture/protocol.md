@@ -62,7 +62,7 @@ The core sends a host request when it needs something only the app bundle can do
 
 1. The core defines every type in TypeBox, the schema library pi already uses. `types/*.ts` in this folder is the reviewed copy and must match.
 2. A build step writes JSON Schema for `ShellCommands`, `CoreEvent`, `Snapshot` and `HostRequests` to `core/schema/protocol.json`.
-3. The Swift `Codable` types are generated from that file (quicktype) into `staff/Core/Protocol.generated.swift`. Nobody edits that file by hand.
+3. The Swift `Codable` types are generated from that file (quicktype) into `hato/Core/Protocol.generated.swift`. Nobody edits that file by hand.
 4. The core validates every incoming line against the schema. The shell trusts the core's output, because both ship in one bundle; a contract test checks generated Swift decodes recorded core output (operations.md §5).
 
 Tagged unions use a `type` or `kind` field and map to Swift enums with associated values.

@@ -22,18 +22,18 @@ export function loadBot(path: string): Bot {
     name?: string;
     description?: string;
     model?: string;
-    staff?: { tools?: string[]; mcp?: Record<string, string[]>; model?: string };
+    hato?: { tools?: string[]; mcp?: Record<string, string[]>; model?: string };
   }>(readFileSync(path, "utf8"));
   if (!frontmatter.name) throw new Error(`bot file ${path}: frontmatter missing name`);
-  // A file with no staff: key takes defaults: pi's built-in tools, no MCP,
+  // A file with no hato: key takes defaults: pi's built-in tools, no MCP,
   // the core default model. "inherit" means the same as no model at all.
-  const model = frontmatter.staff?.model
+  const model = frontmatter.hato?.model
     ?? (frontmatter.model && frontmatter.model !== "inherit" ? frontmatter.model : undefined);
   return {
     id: frontmatter.name,
     description: frontmatter.description ?? "",
-    tools: frontmatter.staff?.tools,
-    mcp: frontmatter.staff?.mcp ?? {},
+    tools: frontmatter.hato?.tools,
+    mcp: frontmatter.hato?.mcp ?? {},
     instructions: body.trim(),
     model,
   };

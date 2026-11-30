@@ -504,7 +504,7 @@ export class Core {
         return {
           name,
           config: { ...config, exposure: "hidden" as const, toolExposure },
-          source: "staff-core",
+          source: "hato-core",
           scope: "extension" as const,
         };
       });

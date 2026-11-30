@@ -1,13 +1,13 @@
-# Maestro verification map
+# Hato verification map
 
 Two layers. The isolated check runs headless in a temp home. The full app layer opens the real window and defaults to read-only.
 
 ## Baseline preconditions
 
-- Repo checkout builds: `maestro` scheme in `maestro.xcodeproj`.
+- Repo checkout builds: `hato` scheme in `hato.xcodeproj`.
 - pi 1.2.0+ installed. Provider sign-in done in the live app before any mutating run.
-- No second Maestro copy running during a mutating run.
-- Evidence goes to `/tmp/verify-maestro/<run-id>/` and survives cleanup.
+- No second Hato copy running during a mutating run.
+- Evidence goes to `/tmp/verify-hato/<run-id>/` and survives cleanup.
 
 ## Driving conventions
 

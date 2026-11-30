@@ -24,6 +24,6 @@ Preconditions: live app open, read-only walkthrough allowed.
 
 ## Gotchas
 
-- Pi owns auth and MCP (`mcp add`, `mcp login`). Maestro never copies keys.
+- Pi owns auth and MCP (`mcp add`, `mcp login`). Hato never copies keys.
 - CLIAuthProxy reads its key at request time. No keychain involved.
 - Imported remote chats keep MCP restrictions. Calls not marked read-only need approval.

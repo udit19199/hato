@@ -5,7 +5,7 @@ enabledWorkflows:
   - coverage
   - utilities
 sessionDefaults:
-  projectPath: "./maestro.xcodeproj"
-  scheme: "maestro"
+  projectPath: "./hato.xcodeproj"
+  scheme: "hato"
   platform: "macOS"
   configuration: "Debug"

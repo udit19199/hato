@@ -1,4 +1,4 @@
--- Staff store, schema version 1. One SQLite file: staff.db.
+-- Hato store, schema version 1. One SQLite file: hato.db.
 -- Opened with: PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL;
 -- Times are ISO 8601 UTC text (types/domain.ts Instant). JSON columns hold the shapes named in their comments.
 

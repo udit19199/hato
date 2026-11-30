@@ -1,6 +1,6 @@
 # Requirements
 
-## 1. What Staff is
+## 1. What Hato is
 
 A general bot platform for one person on one Mac. The person defines bots in files, talks to them in threads and group chats, lets them hand work to each other, runs them on schedules, and reaches them from iMessage. Mail and calendar are the first real use; the core does not know about mail beyond what a connector gives it.
 
@@ -13,7 +13,7 @@ It is open source. Each user installs the app and runs their own instance.
 | G1 | A solid core: every state change is typed, stored in one place, and survives a crash | Kill the core during a run and a routine; on restart nothing is lost or done twice (operations.md §2) |
 | G2 | No context pollution: a bot's threads never share one context window | Three threads that mention the same bot run as three pi sessions (runtime.md §4) |
 | G3 | Continuity anyway: a bot knows its open work and lasting facts in every thread and channel | A fact saved in thread A is used in thread B (context.md) |
-| G4 | Low friction: no approval for reads, Staff-only changes or reversible changes to the user's own data | A sweep that labels 20 mails asks nothing (permissions.md) (replaced by D16; see permissions.md) |
+| G4 | Low friction: no approval for reads, Hato-only changes or reversible changes to the user's own data | A sweep that labels 20 mails asks nothing (permissions.md) (replaced by D16; see permissions.md) |
 | G5 | Nothing other people see, and nothing permanent, happens without the user's yes in a thread whose mode asks | Asking is per thread by mode (replaced by D16; see permissions.md) |
 | G6 | Bring your own model: any pi provider, with Relay as one option | Switching provider is a setting, not code |
 | G7 | Open files: bots, skills and routines are readable by other agent tools | A bot file loads in Claude Code through the `.claude/agents` link (bot-files.md §5) |
@@ -23,7 +23,7 @@ It is open source. Each user installs the app and runs their own instance.
 ## 3. Non-goals for v1
 
 - Other platforms (Linux, Windows, iOS app, web UI).
-- A Staff server, account, sync, telemetry or crash upload.
+- A Hato server, account, sync, telemetry or crash upload.
 - Several human users in one instance. Group threads have one human, the owner. A channel thread may include other people (an iMessage group) and is marked `shared` (context.md §6).
 - A marketplace or bot sharing service. Export is a folder.
 - Browser or computer use built into the core. A bot gets it through MCP or a skill.
@@ -65,25 +65,25 @@ Measured on an M-series Mac with 24 GB. The design file for the shell (`docs/DES
 
 Each is a claim the design depends on that nobody has tested yet. operations.md §6 lists the test for each.
 
-Spikes run 28 Nov 2026 on pi 1.2.0, Node 26.13.1, scripts in `~/Workspace/local/staff/spikes-2026-11-28/`.
+Spikes run 28 Nov 2026 on pi 1.2.0, Node 26.13.1, scripts in `~/Workspace/local/hato/spikes-2026-11-28/`.
 
 | # | Assumption | Result |
 |---|---|---|
 | A1 | Many `AgentSession`s in one process stay small after real use | **Held.** 20 sessions × 201 messages (2 KB tool output each, 2,000 faux model calls): 0.66 MB heap per session, 182 MB RSS for the whole process |
-| A2 | One MCP server process can serve all sessions through `McpExtensionOptions.createTransport` | **Held, with Staff code.** By default each session starts its own server (3 sessions → 3 processes). A shared transport in `createTransport` (one stdio connection, per-session id rewriting, cached `initialize`) gave 1 process and correct results for all 3. Server-sent notifications (`tools/list_changed`) must be broadcast to every session; not built yet |
+| A2 | One MCP server process can serve all sessions through `McpExtensionOptions.createTransport` | **Held, with Hato code.** By default each session starts its own server (3 sessions → 3 processes). A shared transport in `createTransport` (one stdio connection, per-session id rewriting, cached `initialize`) gave 1 process and correct results for all 3. Server-sent notifications (`tools/list_changed`) must be broadcast to every session; not built yet |
 | A3 | The state file can change between runs without breaking the prompt cache (was: ledger; replaced by D17) | **Held as a section, failed as a prompt rewrite.** Haiku through Relay, 11.8k-token prefix, ledger changed before run 3: as `systemPromptOptions.sections.ledger`, run 3 read 11,859 tokens from cache; appended to the full system prompt, run 3 read 0. **Needs Relay `routing.session-affinity: true`**: with it off (Udit's config), round-robin over 3 Claude accounts gave 0 cache reads on every run, changed or not |
-| A4 | A child process started by `Staff.app` is covered by the app's Full Disk Access and Automation grants (needed for iMessage) | Not run: needs a Full Disk Access grant |
+| A4 | A child process started by `Hato.app` is covered by the app's Full Disk Access and Automation grants (needed for iMessage) | Not run: needs a Full Disk Access grant |
 | A5 | `chat.db` records which message an iMessage reply answers (`thread_originator_guid`) | Not run: needs a reply from an iPhone |
 | A6 | `node:sqlite` handles WAL, FTS5 and one writer with readers | **Held** on Node 26 (SQLite 3.54.1): schema.sql loads, 10,000 FTS inserts in 643 ms while a reader thread ran 13,300 searches with 0 errors (max 5.5 ms); `contentless_delete` removes rows. Not rerun on Node 24 |
 
 ## 7. Core rules that came out of testing
 
-Tested 28 Nov 2026 with two bots (Nami reads two job postings and hands the skill gaps to Jinbei; Jinbei builds a learning plan in Excalidraw over its MCP server), Grok through Relay, each board read back from Excalidraw and checked by a program. Code in `core/bench/`, results in `~/Workspace/local/staff/bench-2026-11-28/`. One model and one tool server, so the numbers are a first reading.
+Tested 28 Nov 2026 with two bots (Nami reads two job postings and hands the skill gaps to Jinbei; Jinbei builds a learning plan in Excalidraw over its MCP server), Grok through Relay, each board read back from Excalidraw and checked by a program. Code in `core/bench/`, results in `~/Workspace/local/hato/bench-2026-11-28/`. One model and one tool server, so the numbers are a first reading.
 
 | Rule in the core | Why | Measured |
 |---|---|---|
 | A bot always sees the full description of every tool it may use | With descriptions hidden behind a search step, Jinbei guessed arguments | Hidden: 28 model turns, 10 of 17 calls failed. Shown: 2-3 turns, 0 failed |
-| The bot file lists the tools the bot may use (`staff.mcp: { server: [tools] }`); nothing else is declared or reachable | Tool descriptions are sent on every model turn | 14 tools 34.6 KB, 7 tools 23.9 KB per request; small task 35k → 27k tokens read |
+| The bot file lists the tools the bot may use (`hato.mcp: { server: [tools] }`); nothing else is declared or reachable | Tool descriptions are sent on every model turn | 14 tools 34.6 KB, 7 tools 23.9 KB per request; small task 35k → 27k tokens read |
 | Tool calls run one at a time by default; scripts (code mode) are opt-in | Same task, same input, 5 runs each | Small task: direct 24 s and 141-145 MB, code mode 40 s and 195-200 MB. Large task: no difference in time |
 | A bot hands off by writing `@bot` in its reply; no tool call | The model sometimes wrote "message sent" without calling the hand-off tool | Tool: 5 of 9 hand-offs arrived, 4 model turns. Reply: 10 of 10, 2 turns |
 | MCP tools that change data run in order; read-only tools (`readOnlyHint`) run in parallel | Four writes to one scene at once were rejected ("changed too often") and overlapped, then the bot spent turns repairing | Large task: 12 → 5 model turns, 252k → 90k tokens read, 128 s → 79 s (medians) |

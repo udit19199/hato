@@ -139,7 +139,7 @@ struct ConversationSidebarView: View {
         .fill(Color.primary.opacity(0.08))
         .frame(height: 1)
       Button {
-        NotificationCenter.default.post(name: .staffSettings, object: nil)
+        NotificationCenter.default.post(name: .hatoSettings, object: nil)
       } label: {
         HStack(spacing: 8) {
           Image(systemName: "person.crop.circle")

@@ -4,7 +4,7 @@ import Foundation
 final class PiRPC {
   static let directory = FileManager.default.urls(
     for: .applicationSupportDirectory, in: .userDomainMask)[0]
-    .appendingPathComponent("Staff/pi", isDirectory: true)
+    .appendingPathComponent("Hato/pi", isDirectory: true)
   static let configDirectory = directory.appendingPathComponent("agent", isDirectory: true)
   static var executable: String {
     let bundled = directory.appendingPathComponent("runtime/node_modules/.bin/pi").path
@@ -70,9 +70,9 @@ final class PiRPC {
           UserDefaults.standard.string(forKey: "pi_model")
           ?? "relay/claude-sonnet-5-5"
       }
-      // staff-pi.ts only lets message_bot reach these names.
+      // hato-pi.ts only lets message_bot reach these names.
       let others = BotLibrary.shared.bots.filter { $0.id != bot.id }.map(\.name)
-      process.environment?["STAFF_BOTS"] = others.joined(separator: "\n")
+      process.environment?["HATO_BOTS"] = others.joined(separator: "\n")
       let roster =
         others.isEmpty
         ? "" : "\n\nOther bots you can hand work to with message_bot: " + others.joined(separator: ", ")
@@ -85,7 +85,7 @@ final class PiRPC {
       args += ["--no-session"]
     }
     if bot == nil || !allowMCP { args += ["--no-mcp"] }
-    guard let bridge = Bundle.main.url(forResource: "staff-pi", withExtension: "ts") else {
+    guard let bridge = Bundle.main.url(forResource: "hato-pi", withExtension: "ts") else {
       throw PiError.message("The pi extension is missing from the app bundle.")
     }
     args += ["-e", bridge.path]

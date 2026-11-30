@@ -4,13 +4,13 @@ A routine is a prompt that runs by itself: on a schedule, or when mail arrives. 
 
 ## 1. Definition
 
-One file per routine: `~/Staff/.agents/staff/routines/<id>.md`. Frontmatter is the setup, the body is the prompt. Format in [types/bot-file.ts](types/bot-file.ts) (`RoutineFile`).
+One file per routine: `~/Hato/.agents/hato/routines/<id>.md`. Frontmatter is the setup, the body is the prompt. Format in [types/bot-file.ts](types/bot-file.ts) (`RoutineFile`).
 
 ```markdown
 ---
 name: morning-sweep
 description: Inbox sweep and brief before work.
-staff:
+hato:
   version: 1
   bots: [mail, calendar]
   lead: mail

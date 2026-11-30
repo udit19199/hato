@@ -1,13 +1,13 @@
 ---
-name: verify-maestro
-description: Verify Maestro native macOS app through full app walkthrough and isolated logic check. Use when a change needs proof in the running app.
+name: verify-hato
+description: Verify Hato native macOS app through full app walkthrough and isolated logic check. Use when a change needs proof in the running app.
 ---
 
-# Verify Maestro
+# Verify Hato
 
 Prove behavior in two layers. The automated layer runs isolated with a temp home and never touches your real chats. The full app layer opens the real window. Default to read-only in the live app. Send a message only with explicit approval.
 
-Never activate the Maestro window, never drive it with System Events keystrokes or clicks, and never use `screencapture`: Udit works on this Mac and a window jumping to the front is harmful. The way to look at the UI is snapshot mode (below).
+Never activate the Hato window, never drive it with System Events keystrokes or clicks, and never use `screencapture`: Udit works on this Mac and a window jumping to the front is harmful. The way to look at the UI is snapshot mode (below).
 
 Read [the feature map](features/README.md) before driving.
 
@@ -16,24 +16,24 @@ Read [the feature map](features/README.md) before driving.
 Automated layer needs no app launch:
 
 ```sh
-mkdir -p /tmp/verify-maestro
-VERIFY_DIR="$(mktemp -d /tmp/verify-maestro/XXXXXX)"
+mkdir -p /tmp/verify-hato
+VERIFY_DIR="$(mktemp -d /tmp/verify-hato/XXXXXX)"
 ```
 
 Full app layer:
 
-1. Open `maestro.xcodeproj`, select the `maestro` scheme, build and run (Cmd+R). Requires macOS 27+, Xcode, Node 22.19+, pi 1.2.0.
+1. Open `hato.xcodeproj`, select the `hato` scheme, build and run (Cmd+R). Requires macOS 27+, Xcode, Node 22.19+, pi 1.2.0.
 2. First launch goes to Settings: Relay must answer on 127.0.0.1:8317; pick a default model from the pi catalog.
 3. Create a bot conversation from Home or New Chat.
 
-Never launch two copies at once. Both share `~/Library/Application Support/Maestro/conversations.json` and quit stops all pi sessions.
+Never launch two copies at once. Both share `~/Library/Application Support/Hato/conversations.json` and quit stops all pi sessions.
 
 ## Doctor
 
-- Scheme exists: `xcodebuild -list -project maestro.xcodeproj` shows `maestro`.
-- pi runtime present: `~/Library/Application Support/Maestro/pi/runtime` exists (the check script symlinks it; `pi` is not on PATH by design). If missing, install pi 1.2.0 per README and stop here as blocked.
-- No other Maestro running for a mutating run: `pgrep -x Maestro` prints nothing. If one runs, stay read-only.
-- For a mutating full app run: back up `~/Library/Application Support/Maestro/conversations.json` first and record the backup path.
+- Scheme exists: `xcodebuild -list -project hato.xcodeproj` shows `hato`.
+- pi runtime present: `~/Library/Application Support/Hato/pi/runtime` exists (the check script symlinks it; `pi` is not on PATH by design). If missing, install pi 1.2.0 per README and stop here as blocked.
+- No other Hato running for a mutating run: `pgrep -x Hato` prints nothing. If one runs, stay read-only.
+- For a mutating full app run: back up `~/Library/Application Support/Hato/conversations.json` first and record the backup path.
 - If sign-in or model catalog is missing, stop. Report blocked, do not work around auth.
 
 ## Snapshot mode (the way to look at the UI)
@@ -43,8 +43,8 @@ without showing a window, without touching the real conversations file, and
 without starting the core:
 
 ```sh
-xcodebuild -project maestro.xcodeproj -scheme maestro -configuration Release -derivedDataPath build build
-build/Build/Products/Release/maestro.app/Contents/MacOS/maestro --snapshot "$VERIFY_DIR/ui"
+xcodebuild -project hato.xcodeproj -scheme hato -configuration Release -derivedDataPath build build
+build/Build/Products/Release/hato.app/Contents/MacOS/hato --snapshot "$VERIFY_DIR/ui"
 ```
 
 Then open every PNG in `$VERIFY_DIR/ui/` and look at it: roster + direct chat,

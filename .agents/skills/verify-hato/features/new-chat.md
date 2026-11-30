@@ -9,7 +9,7 @@ Full app path from Home to first message. Read-only by default; sending needs ap
 
 ## How to get to it (user POV)
 
-- Open Maestro, go to Home.
+- Open Hato, go to Home.
 - Open New Chat, pick the bot, send one message.
 - The reply streams and the chat stays in the sidebar after restart.
 
@@ -22,7 +22,7 @@ Preconditions: doctor passes, `check-bot-chats.sh` green, backup recorded for a 
 - Action (only if approved): send one short message, wait for settle, screenshot the reply.
   - Result: reply text visible, chat id recorded.
 - Action: read back persistence.
-  - Command: `python3 -c "import json; d=json.load(open('$HOME/Library/Application Support/Maestro/conversations.json')); print(len(d))"` (adjust shape to `ConversationStore.swift`)
+  - Command: `python3 -c "import json; d=json.load(open('$HOME/Library/Application Support/Hato/conversations.json')); print(len(d))"` (adjust shape to `ConversationStore.swift`)
   - Result: the new chat id is present.
 
 ## Gotchas

@@ -39,7 +39,7 @@ Gmail over IMAP: labels are IMAP folders (`X-GM-LABELS` where the server allows 
 ### 2.1 Later, not v1
 
 - **Google OAuth (Gmail API)** with each user's own Desktop client: Hermes's model (each user makes a Google Cloud project). Only when other users need it.
-- A Staff-owned shared client is rejected: the maintainer would own a project, and past 100 users Google needs verification and a yearly security assessment.
+- A Hato-owned shared client is rejected: the maintainer would own a project, and past 100 users Google needs verification and a yearly security assessment.
 - Composio and other token brokers are rejected: a third party would hold the Gmail login.
 
 ## 3. Mail sync and cache
@@ -61,8 +61,8 @@ Gmail over IMAP: labels are IMAP folders (`X-GM-LABELS` where the server allows 
 v1 ships without MCP. When added, the core starts sluice once per upstream server and shares that one connection with every session (requirements.md A2); sluice limits calls to the server and retries when rate-limited. The rules below apply then.
 
 
-- Configured in `~/Staff/.agents/mcp.json` (Claude Desktop `mcpServers` format, which pi reads), plus Staff's `staff.effects` per server (permissions.md §2).
-- A bot uses only the servers its file lists in `staff.mcp`.
+- Configured in `~/Hato/.agents/mcp.json` (Claude Desktop `mcpServers` format, which pi reads), plus Hato's `hato.effects` per server (permissions.md §2).
+- A bot uses only the servers its file lists in `hato.mcp`.
 - Secrets in `env` or headers are written as `"${keychain:notion}"`; the core fills them from Keychain when it starts the server. A literal secret in the file is accepted but Settings warns.
 - MCP OAuth (remote servers) uses pi's built-in flow; pi keeps those tokens in its auth file in the state folder (§6).
 

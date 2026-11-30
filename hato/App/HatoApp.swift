@@ -1,6 +1,6 @@
 //
-//  StaffApp.swift
-//  staff
+//  HatoApp.swift
+//  hato
 //
 //  Created by Udit Agarwal on 19/06/26.
 //
@@ -8,7 +8,7 @@
 import SwiftUI
 
 @main
-struct StaffApp: App {
+struct HatoApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     init() {
@@ -23,18 +23,18 @@ struct StaffApp: App {
         .defaultSize(width: 900, height: 600)
         .commands {
             CommandGroup(replacing: .appSettings) {
-                Button("Settings…") { NotificationCenter.default.post(name: .staffSettings, object: nil) }
+                Button("Settings…") { NotificationCenter.default.post(name: .hatoSettings, object: nil) }
                     .keyboardShortcut(",", modifiers: .command)
             }
             CommandGroup(replacing: .newItem) {
                 Button("New Chat") {
-                    NotificationCenter.default.post(name: .staffNewChat, object: nil)
+                    NotificationCenter.default.post(name: .hatoNewChat, object: nil)
                 }
                 .keyboardShortcut("n", modifiers: .command)
             }
         }
 
-        MenuBarExtra("Staff", systemImage: "bubble.left.and.bubble.right") {
+        MenuBarExtra("Hato", systemImage: "bubble.left.and.bubble.right") {
             MenuBarContent()
         }
 
@@ -44,16 +44,16 @@ struct StaffApp: App {
 
 private struct MenuBarContent: View {
     var body: some View {
-        Button("Open Staff") {
+        Button("Open Hato") {
             AppDelegate.activateMainWindow()
         }
         Button("New Chat") {
-            NotificationCenter.default.post(name: .staffNewChat, object: nil)
+            NotificationCenter.default.post(name: .hatoNewChat, object: nil)
         }
         Divider()
         Button("Settings…") {
             AppDelegate.activateMainWindow()
-            NotificationCenter.default.post(name: .staffSettings, object: nil)
+            NotificationCenter.default.post(name: .hatoSettings, object: nil)
         }
         .keyboardShortcut(",", modifiers: .command)
         Divider()
@@ -65,6 +65,6 @@ private struct MenuBarContent: View {
 }
 
 extension Notification.Name {
-    static let staffSettings = Notification.Name("staffSettings")
-    static let staffNewChat = Notification.Name("staffNewChat")
+    static let hatoSettings = Notification.Name("hatoSettings")
+    static let hatoNewChat = Notification.Name("hatoNewChat")
 }

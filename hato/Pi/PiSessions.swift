@@ -118,7 +118,7 @@ final class PiSessions: ObservableObject {
         message: StoredMessage(
           role: .assistant, content: "", botID: conversation.botID, status: .failed,
           failure: "The per-chat pi runtime (use_core off) cannot run bots loaded from workspace files. "
-            + "Turn the core back on: defaults delete \(Bundle.main.bundleIdentifier ?? "uditagarwal.staff") use_core"))
+            + "Turn the core back on: defaults delete \(Bundle.main.bundleIdentifier ?? "uditagarwal.hato") use_core"))
       store.persistNow()
       return
     }
@@ -276,7 +276,7 @@ final class PiSessions: ObservableObject {
         let handoff = try? JSONDecoder().decode(Handoff.self, from: Data(text.utf8))
       {
         deliver(handoff.handoff, from: id)
-      } else if event.method == "input", event.title == "staff.calendar" {
+      } else if event.method == "input", event.title == "hato.calendar" {
         let worker = worker(id)
         Task {
           let reply = await MacCalendar.handle(event.placeholder ?? "")

@@ -39,11 +39,11 @@ struct CoreChatsCheck {
 
   @MainActor static func main() async throws {
     let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent("Staff")
-    precondition(base.path.hasPrefix("/tmp/staff-core-chats."), "Run through check-core-chats.sh")
+      .appendingPathComponent("Hato")
+    precondition(base.path.hasPrefix("/tmp/hato-core-chats."), "Run through check-core-chats.sh")
     let environment = ProcessInfo.processInfo.environment
-    guard let workspace = environment["STAFF_WORKSPACE"],
-      let evidencePath = environment["STAFF_EVIDENCE"]
+    guard let workspace = environment["HATO_WORKSPACE"],
+      let evidencePath = environment["HATO_EVIDENCE"]
     else { fatalError("Run through check-core-chats.sh") }
     let evidence = URL(fileURLWithPath: evidencePath, isDirectory: true)
     try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)

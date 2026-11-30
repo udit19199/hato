@@ -7,7 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		AA0000000000000000000001 /* staff-pi.ts in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000002 /* staff-pi.ts */; };
+		AA0000000000000000000001 /* hato-pi.ts in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000002 /* hato-pi.ts */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -16,16 +16,16 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
-		AA0000000000000000000002 /* staff-pi.ts */ = {isa = PBXFileReference; explicitFileType = text; path = staff/Pi/staff-pi.ts; sourceTree = SOURCE_ROOT; };
-		4E2244A02FE4FDFB007CC9B9 /* staff.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = staff.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA0000000000000000000002 /* hato-pi.ts */ = {isa = PBXFileReference; explicitFileType = text; path = hato/Pi/hato-pi.ts; sourceTree = SOURCE_ROOT; };
+		4E2244A02FE4FDFB007CC9B9 /* hato.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = hato.app; sourceTree = BUILT_PRODUCTS_DIR; };
 
 
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		4E2244A22FE4FDFB007CC9B9 /* staff */ = {
+		4E2244A22FE4FDFB007CC9B9 /* hato */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			path = staff;
+			path = hato;
 			sourceTree = "<group>";
 		};
 
@@ -48,7 +48,7 @@
 		4E2244972FE4FDFB007CC9B9 = {
 			isa = PBXGroup;
 			children = (
-				4E2244A22FE4FDFB007CC9B9 /* staff */,
+				4E2244A22FE4FDFB007CC9B9 /* hato */,
 				4E2244A12FE4FDFB007CC9B9 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -56,7 +56,7 @@
 		4E2244A12FE4FDFB007CC9B9 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				4E2244A02FE4FDFB007CC9B9 /* staff.app */,
+				4E2244A02FE4FDFB007CC9B9 /* hato.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -64,9 +64,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		4E22449F2FE4FDFB007CC9B9 /* staff */ = {
+		4E22449F2FE4FDFB007CC9B9 /* hato */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 4E2244AB2FE4FDFB007CC9B9 /* Build configuration list for PBXNativeTarget "staff" */;
+			buildConfigurationList = 4E2244AB2FE4FDFB007CC9B9 /* Build configuration list for PBXNativeTarget "hato" */;
 			buildPhases = (
 				4E22449C2FE4FDFB007CC9B9 /* Sources */,
 				4E22449D2FE4FDFB007CC9B9 /* Frameworks */,
@@ -77,13 +77,13 @@
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
-				4E2244A22FE4FDFB007CC9B9 /* staff */,
+				4E2244A22FE4FDFB007CC9B9 /* hato */,
 			);
-			name = staff;
+			name = hato;
 			packageProductDependencies = (
 			);
-			productName = staff;
-			productReference = 4E2244A02FE4FDFB007CC9B9 /* staff.app */;
+			productName = hato;
+			productReference = 4E2244A02FE4FDFB007CC9B9 /* hato.app */;
 			productType = "com.apple.product-type.application";
 		};
 
@@ -105,7 +105,7 @@
 
 				};
 			};
-			buildConfigurationList = 4E22449B2FE4FDFB007CC9B9 /* Build configuration list for PBXProject "staff" */;
+			buildConfigurationList = 4E22449B2FE4FDFB007CC9B9 /* Build configuration list for PBXProject "hato" */;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -121,7 +121,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				4E22449F2FE4FDFB007CC9B9 /* staff */,
+				4E22449F2FE4FDFB007CC9B9 /* hato */,
 			);
 		};
 /* End PBXProject section */
@@ -131,7 +131,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				AA0000000000000000000001 /* staff-pi.ts in Resources */,
+				AA0000000000000000000001 /* hato-pi.ts in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -291,7 +291,7 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readwrite;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Staff bots read and change your calendar events, with your approval for changes.";
+				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Hato bots read and change your calendar events, with your approval for changes.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -305,7 +305,7 @@
 					"-ObjC",
 				);
 				OTHER_SWIFT_FLAGS = "$(inherited) -Xcc -Wno-incomplete-umbrella -Xcc -Wno-nullability-completeness";
-				PRODUCT_BUNDLE_IDENTIFIER = uditagarwal.staff;
+				PRODUCT_BUNDLE_IDENTIFIER = uditagarwal.hato;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -333,7 +333,7 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readwrite;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Staff bots read and change your calendar events, with your approval for changes.";
+				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Hato bots read and change your calendar events, with your approval for changes.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -347,7 +347,7 @@
 					"-ObjC",
 				);
 				OTHER_SWIFT_FLAGS = "$(inherited) -Xcc -Wno-incomplete-umbrella -Xcc -Wno-nullability-completeness";
-				PRODUCT_BUNDLE_IDENTIFIER = uditagarwal.staff;
+				PRODUCT_BUNDLE_IDENTIFIER = uditagarwal.hato;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -364,7 +364,7 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		4E22449B2FE4FDFB007CC9B9 /* Build configuration list for PBXProject "staff" */ = {
+		4E22449B2FE4FDFB007CC9B9 /* Build configuration list for PBXProject "hato" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				4E2244A92FE4FDFB007CC9B9 /* Debug */,
@@ -373,7 +373,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		4E2244AB2FE4FDFB007CC9B9 /* Build configuration list for PBXNativeTarget "staff" */ = {
+		4E2244AB2FE4FDFB007CC9B9 /* Build configuration list for PBXNativeTarget "hato" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				4E2244AC2FE4FDFB007CC9B9 /* Debug */,

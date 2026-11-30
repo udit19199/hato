@@ -7,17 +7,17 @@ How the app on `main` works today, before the redesign in this folder. Written 1
 ### Processes
 
 ```
-Staff.app (SwiftUI, one process, everything on the main actor)
+Hato.app (SwiftUI, one process, everything on the main actor)
  ├─ pi --mode rpc   one per (chat × bot); a group of 6 bots = 6 processes
- │    └─ loads staff-pi.ts (-e): message_bot, gmail_*, calendar_*, MCP approval gate
+ │    └─ loads hato-pi.ts (-e): message_bot, gmail_*, calendar_*, MCP approval gate
  │         └─ new TLS connection to imap.gmail.com / smtp.gmail.com on every mail tool call
  ├─ pi --mode rpc   short-lived, one per Settings request (providers, models, mail check)
  └─ pi / npx        MCP connect (Settings > MCP servers)
 Relay  127.0.0.1:8317  (separate app; every model call goes through it)
 ```
 
-- A chat's pi process starts on its first message and stays alive until that chat is deleted, its bot or members change, or the app quits. Nothing stops idle processes (`staff/Pi/PiSessions.swift:93-116`, `:48-53`).
-- Swift talks to pi over stdin/stdout, one JSON object per line (`staff/Pi/PiRPC.swift:101-137`, wire shapes in `staff/Pi/PiProtocol.swift`).
+- A chat's pi process starts on its first message and stays alive until that chat is deleted, its bot or members change, or the app quits. Nothing stops idle processes (`hato/Pi/PiSessions.swift:93-116`, `:48-53`).
+- Swift talks to pi over stdin/stdout, one JSON object per line (`hato/Pi/PiRPC.swift:101-137`, wire shapes in `hato/Pi/PiProtocol.swift`).
 
 ### From message to model to screen
 
@@ -31,17 +31,17 @@ Relay  127.0.0.1:8317  (separate app; every model call goes through it)
 8. Side channels are carried inside pi's extension UI requests:
    - **Approval:** `confirm` → an approval card in the chat → `extension_ui_response`.
    - **Hand-off:** `message_bot` makes the extension post a `notify` whose text is JSON `{handoff}`. Swift reads it and starts a turn in the target chat, at most 4 hops (`PiSessions.swift:191-219`).
-   - **Calendar:** the extension sends an `input` request titled `staff.calendar` with the request as JSON. Swift runs it on EventKit and replies with the result as JSON (`staff/Pi/MacCalendar.swift`).
+   - **Calendar:** the extension sends an `input` request titled `hato.calendar` with the request as JSON. Swift runs it on EventKit and replies with the result as JSON (`hato/Pi/MacCalendar.swift`).
 
 ### Where state lives
 
 | State | Where | Who writes it |
 |---|---|---|
-| Chats and messages shown on screen | `~/Library/Application Support/Staff/conversations.json` (one file, all chats) | Swift |
-| Model context (history, compaction, tool results) | `…/Staff/pi/agent/sessions/<chat>[-<bot>]/` (pi JSONL) | pi |
-| Bots | `…/Staff/bots/<id>/definition.json` | Swift |
-| Providers, models, MCP config | `…/Staff/pi/agent/{auth,models,settings}.json` | pi / Settings |
-| Gmail app password | `…/Staff/pi/agent/mail.json` (mode 600) | Settings |
+| Chats and messages shown on screen | `~/Library/Application Support/Hato/conversations.json` (one file, all chats) | Swift |
+| Model context (history, compaction, tool results) | `…/Hato/pi/agent/sessions/<chat>[-<bot>]/` (pi JSONL) | pi |
+| Bots | `…/Hato/bots/<id>/definition.json` | Swift |
+| Providers, models, MCP config | `…/Hato/pi/agent/{auth,models,settings}.json` | pi / Settings |
+| Gmail app password | `…/Hato/pi/agent/mail.json` (mode 600) | Settings |
 | Live run state (streaming text, approvals, queued turns) | memory only, `PiSessions` | Swift |
 | Calendar | macOS EventKit (no grant yet) | EventKit |
 
@@ -49,7 +49,7 @@ Each conversation is stored twice, and the two copies can disagree: Swift's disp
 
 ## 2. Where time and memory likely go
 
-Measured on 15 Nov 2026 (M-series Mac, Node 24.19, pi 1.2.0). Method: start `pi --mode rpc --no-session --no-mcp -e staff-pi.ts` with Staff's environment, send `get_available_models`, time until the response, read RSS 1 s later, 3 runs (`/tmp/staff-lead/probe.py`).
+Measured on 15 Nov 2026 (M-series Mac, Node 24.19, pi 1.2.0). Method: start `pi --mode rpc --no-session --no-mcp -e hato-pi.ts` with Hato's environment, send `get_available_models`, time until the response, read RSS 1 s later, 3 runs (`/tmp/hato-lead/probe.py`).
 
 | What | Number |
 |---|---|

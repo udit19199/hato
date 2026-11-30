@@ -9,7 +9,7 @@ Mail is in three threads: the Desk (a group with Calendar), a direct chat about 
 - If all three fed one session (the way some bots work), the Desk sweep would carry the offer negotiation in its context. Every turn costs more, compaction throws away the wrong things, and text from one chat can leak into another.
 - If the three were fully separate, Mail in the Desk would not know it promised Priya a reply in the iMessage chat an hour ago.
 
-Staff keeps the sessions separate and passes only what matters across.
+Hato keeps the sessions separate and passes only what matters across.
 
 ## 2. The layers
 
@@ -32,7 +32,7 @@ Stable parts first, so the provider's prompt cache holds across runs and threads
 [system]  Workspace AGENTS.md                                       (context file)
 [system]  Bot body                                                  (context file)
 [system]  Skills list                                               (pi)
-[system]  <staff_rules> how to use memory and the state file </staff_rules>   (fixed text)
+[system]  <hato_rules> how to use memory and the state file </hato_rules>   (fixed text)
 [section] <memory> MEMORY.md </memory>                              (changes rarely)
 [section] <state> the bot's state file </state>                     (changes often)
 [section] <thread> kind, members, audience, channel, today's date and time </thread>
@@ -41,7 +41,7 @@ Stable parts first, so the provider's prompt cache holds across runs and threads
 [user]    the new input
 ```
 
-- The `<memory>`, `<state>`, `<thread>` and `<carry_over>` blocks are set in the Staff extension's `before_agent_start` handler through `systemPromptOptions.sections`. pi diffs the sections against what the model already has and appends one system message patching only the changed ones, so the earlier prefix stays cached on models that accept mid-conversation system messages (pi `docs/extensions.md` "before_agent_start"; assumption A3).
+- The `<memory>`, `<state>`, `<thread>` and `<carry_over>` blocks are set in the Hato extension's `before_agent_start` handler through `systemPromptOptions.sections`. pi diffs the sections against what the model already has and appends one system message patching only the changed ones, so the earlier prefix stays cached on models that accept mid-conversation system messages (pi `docs/extensions.md` "before_agent_start"; assumption A3).
 - The total of these blocks is capped at 3,000 tokens. Over the cap, MEMORY.md is cut from the end and the bot is told; the rest of the repo is still a `grep` away.
 
 Example of the blocks for Nami's run in a group with Luffy:
@@ -50,7 +50,7 @@ Example of the blocks for Nami's run in a group with Luffy:
 <memory>
 # Memory
 - Udit works in Jaipur, IST [source: user; added: 2026-10-04]
-- Priya Shah is a recruiter at Acme [source: staff:th_384; added: 2026-11-12]
+- Priya Shah is a recruiter at Acme [source: hato:th_384; added: 2026-11-12]
 - See [[people]] for contacts and [[money]] for accounts
 </memory>
 <state>
@@ -70,7 +70,7 @@ Memory is an Agent Memory Repo (decision D17; the open spec is at https://cognit
 - `[[path]]` links are written from the repo root without `.md`.
 - One fact in one place.
 
-Staff adds no keys or files of its own. `source` for a fact a bot learned in Staff is `staff:<thread id>`.
+Hato adds no keys or files of its own. `source` for a fact a bot learned in Hato is `hato:<thread id>`.
 
 **Reads and writes** use pi's file tools scoped to the memory folder. There are no `memory_*` tools. The fixed rules text tells bots: search memory before asking the user; save a fact only if it will still be true and useful in a month; edit the existing bullet instead of adding a second one; never store secrets.
 
@@ -82,7 +82,7 @@ Staff adds no keys or files of its own. `source` for a fact a bot learned in Sta
 
 ## 4b. Dreaming
 
-Dreaming is a routine shipped with Staff (off until the user turns it on, like every routine), default nightly, run by one bot the user picks. It does the two jobs from the spec: add memory from patterns across recent threads, and clean memory (merge duplicates, remove outdated entries, check sources to settle conflicts). It reads recent threads through the recall tools. In `supervised` mode it posts the proposed edits and waits; otherwise it applies them and posts a summary. The procedure is a skill (`dream`), not core code.
+Dreaming is a routine shipped with Hato (off until the user turns it on, like every routine), default nightly, run by one bot the user picks. It does the two jobs from the spec: add memory from patterns across recent threads, and clean memory (merge duplicates, remove outdated entries, check sources to settle conflicts). It reads recent threads through the recall tools. In `supervised` mode it posts the proposed edits and waits; otherwise it applies them and posts a summary. The procedure is a skill (`dream`), not core code.
 
 ## 5. Recall
 

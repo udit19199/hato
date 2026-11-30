@@ -21,7 +21,7 @@
 ```
 
 - **The model is untrusted.** Every effect passes the gate. The mode check is code, not prompt. (replaced by D16; see permissions.md)
-- **The pipe is the only door to the core.** No port, no socket, so no other local program can drive it. (Some platforms expose a loopback HTTP API that any local process can call; Staff does not.)
+- **The pipe is the only door to the core.** No port, no socket, so no other local program can drive it. (Some platforms expose a loopback HTTP API that any local process can call; Hato does not.)
 - **The shell trusts the core's output**; they ship together.
 - **Files in the workspace are trusted as the user's**, but bots cannot write them (§4).
 

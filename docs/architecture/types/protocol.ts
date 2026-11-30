@@ -65,7 +65,7 @@ export interface RpcError {
   data?: { field?: string; retryable?: boolean };
 }
 
-/** JSON-RPC reserves -32768..-32000; Staff codes are 1000+. */
+/** JSON-RPC reserves -32768..-32000; Hato codes are 1000+. */
 export type ErrorCode =
   | -32700 // parse error
   | -32600 // invalid request

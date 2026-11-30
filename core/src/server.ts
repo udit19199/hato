@@ -47,9 +47,9 @@ let core: Core | undefined;
 
 const runtime = await ModelRuntime.create({ modelsPath: modelsFile, authPath: authFile });
 
-// Test hook: STAFF_SERVER_FAUX=1 registers the offline faux provider, so the
+// Test hook: HATO_SERVER_FAUX=1 registers the offline faux provider, so the
 // protocol can be exercised end to end without a network or a real model.
-if (process.env.STAFF_SERVER_FAUX === "1") {
+if (process.env.HATO_SERVER_FAUX === "1") {
   const { fauxProvider, fauxAssistantMessage, fauxText } = await import("@earendil-works/pi-ai");
   const faux = fauxProvider({ provider: "faux", models: [{ id: "m", contextWindow: 10_000_000 }], tokensPerSecond: 1e9 });
   runtime.registerNativeProvider(faux.provider);

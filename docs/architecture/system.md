@@ -3,12 +3,12 @@
 ## 1. Processes
 
 ```
-Staff.app (SwiftUI, menu bar app, login item)
+Hato.app (SwiftUI, menu bar app, login item)
  │  owns: windows, menu bar, Keychain, EventKit, Messages (iMessage), notifications
  │
  │  stdin/stdout, NDJSON JSON-RPC 2.0 (protocol.md)
  ▼
-staff-core (Node 24, bundled; one process)
+hato-core (Node 24, bundled; one process)
  │  owns: SQLite store, routing, runs, access modes, memory,  (proposals, ledger replaced by D16/D17)
  │        routines, channels, mail sync, MCP pool, bot file loading
  │
@@ -18,7 +18,7 @@ staff-core (Node 24, bundled; one process)
 ```
 
 - The app is the parent of the core. Closing the window does not quit the app; it stays in the menu bar so routines and channels keep running. Quitting the app stops the core.
-- The core never touches the screen, Keychain, EventKit or Messages directly. It asks the shell through **host requests** (protocol.md §5). This keeps every macOS permission on one bundle, `Staff.app`.
+- The core never touches the screen, Keychain, EventKit or Messages directly. It asks the shell through **host requests** (protocol.md §5). This keeps every macOS permission on one bundle, `Hato.app`.
 - There is one core per user account. A second app launch focuses the first one.
 
 ## 2. Components inside the core
@@ -55,13 +55,13 @@ staff-core (Node 24, bundled; one process)
 | Protocol server | Framing, validation of every incoming message against the schema, request ids, host requests | Business logic |
 | Workspace loader | Reading and validating `.agents/` files, watching them, reporting errors per file | Writing bot files (only the shell's editor and export do) |
 | Router | Turning an inbound message (desktop, channel, routine, hand-off) into run requests: which bots, which thread, which episode | Talking to pi |
-| Run manager | Per-session queue, starting and stopping runs, creating and disposing sessions, mapping pi events to Staff events | Deciding modes (replaced by D16; see permissions.md) |
+| Run manager | Per-session queue, starting and stopping runs, creating and disposing sessions, mapping pi events to Hato events | Deciding modes (replaced by D16; see permissions.md) |
 | Context builder | The per-run blocks: thread header, memory, state file, episode carry-over (context.md) | Storing memory |
 | Action gate | Classifying each tool call by kind, applying the thread's mode (replaced by D16; see permissions.md) | Running the effect |
 | Proposal queue | Proposal state, holds, execution after approval, receipts (replaced by D16; see permissions.md) | Asking the model anything |
 | Connectors | Talking to Gmail, Google Calendar, EventKit (through the shell), Messages (through the shell), MCP servers | Modes (replaced by D16; see permissions.md) |
 | Scheduler | One timer wheel for routines, idle sessions, mail polls, episode gaps | Running work itself; it posts to the Router or the Proposal queue (replaced by D16) |
-| Store | All Staff state, transactions, migrations, FTS | Model context |
+| Store | All Hato state, transactions, migrations, FTS | Model context |
 | Event bus | Delivering events after their transaction commits, batching `run.text` | Persistence |
 
 ## 3. Ownership rules
@@ -76,7 +76,7 @@ staff-core (Node 24, bundled; one process)
 ### Launch
 
 1. The app paints from its cached snapshot.
-2. It starts `staff-core` with the workspace path, state path and a protocol version.
+2. It starts `hato-core` with the workspace path, state path and a protocol version.
 3. The core opens the store, runs migrations, marks runs that were `running` as `interrupted`, returns held proposals to `pending` (replaced by D16; see permissions.md), loads the workspace, and answers `hello` with a snapshot.
 4. The scheduler starts. Missed routines are handled (routines.md §4).
 5. Connectors start in the background: mail sync, MCP servers. Their health arrives as events.
@@ -98,10 +98,10 @@ The shell restarts the core with backoff 0.5 s, 1 s, 2 s, 5 s. After 5 crashes i
 ## 5. Packaging
 
 ```
-Staff.app/Contents/
-  MacOS/Staff                 Swift app
+Hato.app/Contents/
+  MacOS/Hato                 Swift app
   Resources/core/node           Node 24 binary (Q4: bundled by default)
-  Resources/core/staff-core.mjs   one esbuild bundle of the core, pi included
+  Resources/core/hato-core.mjs   one esbuild bundle of the core, pi included
   Resources/core/node_modules/  only packages that cannot be bundled
 ```
 
@@ -112,9 +112,9 @@ Staff.app/Contents/
 
 | What | Default path | Changeable |
 |---|---|---|
-| Workspace (bots, skills, routines, AGENTS.md) | `~/Staff/` | Yes, in Settings |
-| State (database, sessions, logs, caches) | `~/Library/Application Support/Staff/` | No |
-| Bot working folders (for file tools) | `~/Staff/work/<bot>/` | Per bot, in its file |
-| Secrets | macOS Keychain, service `ai.staff`, through the shell | No |
+| Workspace (bots, skills, routines, AGENTS.md) | `~/Hato/` | Yes, in Settings |
+| State (database, sessions, logs, caches) | `~/Library/Application Support/Hato/` | No |
+| Bot working folders (for file tools) | `~/Hato/work/<bot>/` | Per bot, in its file |
+| Secrets | macOS Keychain, service `ai.hato`, through the shell | No |
 
 storage.md §3 lists every file under the state folder.

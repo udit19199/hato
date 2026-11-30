@@ -4,7 +4,7 @@
 
 | Store | Holds | Writer | Why it is separate |
 |---|---|---|---|
-| `staff.db` (SQLite, [schema.sql](schema.sql)) | Everything Staff owns: threads, transcript, runs, actions, routines state, connections, mail cache, channel links. Memory and ledger do not live here (replaced by D17; see context.md) | Core only | Transactions, constraints, FTS, one file to back up |
+| `hato.db` (SQLite, [schema.sql](schema.sql)) | Everything Hato owns: threads, transcript, runs, actions, routines state, connections, mail cache, channel links. Memory and ledger do not live here (replaced by D17; see context.md) | Core only | Transactions, constraints, FTS, one file to back up |
 | `sessions/<session-id>.jsonl` (pi format) | Model context of one session: what the model saw, tool results, compaction summaries | pi, inside the core | pi owns compaction and its format. The model's view is not the user's transcript |
 
 These are not two copies of one thing. The transcript is what the user and bots said, never compacted. The session is what one model saw, compacted and full of tool output. A group thread has one transcript and one session per bot.
@@ -29,16 +29,16 @@ Today's app stores each chat twice with the same meaning (current-state.md §1).
 ## 3. Files on disk
 
 ```
-~/Library/Application Support/Staff/
-  staff.db, staff.db-wal, staff.db-shm
+~/Library/Application Support/Hato/
+  hato.db, hato.db-wal, hato.db-shm
   sessions/<session-id>.jsonl          pi session files
   attachments/<message-id>/<name>      images and files in messages
   agent/                               pi agentDir: settings.json, models.json (no secrets, see connectors.md §6)
   logs/core.log, logs/core.1.log       rotating, 10 MB each, 5 kept
   shell/snapshot.json                  shell-owned: last snapshot for painting at launch
-  backups/staff-<date>.db            daily, 7 kept (operations.md §4)
+  backups/hato-<date>.db            daily, 7 kept (operations.md §4)
 
-~/Staff/                             the workspace (bot-files.md)
+~/Hato/                             the workspace (bot-files.md)
 ```
 
 File modes: folders 0700, files 0600.
@@ -60,9 +60,9 @@ Retention runs once a day from the scheduler, in small batches so no transaction
 ## 5. Migrations
 
 - `PRAGMA user_version` is the schema version. The core carries an ordered list of migrations, each a SQL file plus an optional TypeScript step, and runs the missing ones inside one transaction at start.
-- Before migrating, the core copies the database to `backups/staff-pre-v<N>.db`.
+- Before migrating, the core copies the database to `backups/hato-pre-v<N>.db`.
 - A database newer than the core refuses to open, and the shell says so. No down migrations.
-- Bot and routine files carry `staff.version` (bot-files.md §3). A newer version than the core knows marks that file `invalid`, it does not stop the core.
+- Bot and routine files carry `hato.version` (bot-files.md §3). A newer version than the core knows marks that file `invalid`, it does not stop the core.
 
 ## 6. Search
 

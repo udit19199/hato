@@ -1,5 +1,5 @@
 {
-  "name": "staff-core",
+  "name": "hato-core",
   "private": true,
   "type": "module",
   "dependencies": {
