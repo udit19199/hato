@@ -48,7 +48,7 @@ struct CoreChatsCheck {
     let evidence = URL(fileURLWithPath: evidencePath, isDirectory: true)
     try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
     // The real Relay model, and the real workspace; set before BotLibrary loads.
-    UserDefaults.standard.set("relay/grok-4.20-0309-reasoning", forKey: "pi_model")
+    UserDefaults.standard.set("relay/claude-sonnet-5-5", forKey: "pi_model")
     UserDefaults.standard.set(workspace, forKey: "workspace_dir")
 
     let store = ConversationStore.shared
@@ -176,7 +176,7 @@ struct CoreChatsCheck {
     let seconds = { (value: Double?) in value.map { String(format: "%.1f s", $0) } ?? "-" }
     var report = "# Crew run through the core\n\n"
     report += "- when: \(ISO8601DateFormatter().string(from: sent))\n"
-    report += "- workspace: \(workspace)\n- model: relay/grok-4.20-0309-reasoning\n"
+    report += "- workspace: \(workspace)\n- model: relay/claude-sonnet-5-5\n"
     report += "- members: \(luffy.name) (lead), \(nami.name)\n"
     report += "- bots loaded: \(library.bots.map(\.name).joined(separator: ", "))\n\n"
     report += "## Timings (seconds after the user message was sent)\n\n"

@@ -6,7 +6,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 check_dir=$(mktemp -d /tmp/hato-core-chats.XXXXXX)
-workspace="${HATO_WORKSPACE:-$HOME/Workspace/dotfiles}"
+workspace="${HATO_WORKSPACE:-$HOME/Hato}"
 evidence="${1:-$check_dir/evidence}"
 mkdir -p "$evidence"
 xcrun swiftc -o "$check_dir/check" \
@@ -17,7 +17,9 @@ xcrun swiftc -o "$check_dir/check" \
 mkdir -p "$check_dir/Library/Application Support/Hato/pi/agent"
 ln -s "$HOME/Library/Application Support/Hato/pi/runtime" \
   "$check_dir/Library/Application Support/Hato/pi/runtime"
-# models.json holds no secret: Relay's key is read at request time.
+# models.json holds no secret: Relay's key is read at request time, from "~" —
+# which this isolated home moves, so point it at the real one.
+ln -s "$HOME/.relay" "$check_dir/.relay"
 cp "$HOME/Library/Application Support/Hato/pi/agent/models.json" \
   "$check_dir/Library/Application Support/Hato/pi/agent/"
 # The app reaches the core through this symlink, here pointing at the repo.
