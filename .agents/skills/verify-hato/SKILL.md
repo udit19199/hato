@@ -44,7 +44,7 @@ without starting the core:
 
 ```sh
 xcodebuild -project hato.xcodeproj -scheme hato -configuration Release -derivedDataPath build build
-build/Build/Products/Release/hato.app/Contents/MacOS/hato --snapshot "$VERIFY_DIR/ui"
+build/Build/Products/Release/Hato.app/Contents/MacOS/Hato --snapshot "$VERIFY_DIR/ui"
 ```
 
 Then open every PNG in `$VERIFY_DIR/ui/` and look at it: roster + direct chat,

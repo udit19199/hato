@@ -306,7 +306,7 @@
 				);
 				OTHER_SWIFT_FLAGS = "$(inherited) -Xcc -Wno-incomplete-umbrella -Xcc -Wno-nullability-completeness";
 				PRODUCT_BUNDLE_IDENTIFIER = uditagarwal.hato;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = Hato;
 				REGISTER_APP_GROUPS = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -348,7 +348,7 @@
 				);
 				OTHER_SWIFT_FLAGS = "$(inherited) -Xcc -Wno-incomplete-umbrella -Xcc -Wno-nullability-completeness";
 				PRODUCT_BUNDLE_IDENTIFIER = uditagarwal.hato;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = Hato;
 				REGISTER_APP_GROUPS = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;

@@ -15,7 +15,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "4E22449F2FE4FDFB007CC9B9"
-               BuildableName = "hato.app"
+               BuildableName = "Hato.app"
                BlueprintName = "hato"
                ReferencedContainer = "container:hato.xcodeproj">
             </BuildableReference>
@@ -37,7 +37,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "4E22449F2FE4FDFB007CC9B9"
-            BuildableName = "hato.app"
+            BuildableName = "Hato.app"
             BlueprintName = "hato"
             ReferencedContainer = "container:hato.xcodeproj">
          </BuildableReference>
@@ -54,7 +54,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "4E22449F2FE4FDFB007CC9B9"
-            BuildableName = "hato.app"
+            BuildableName = "Hato.app"
             BlueprintName = "hato"
             ReferencedContainer = "container:hato.xcodeproj">
          </BuildableReference>
