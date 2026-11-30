@@ -12,7 +12,7 @@ Decision D16 (replaces D8 and D9): whether a bot asks before it acts is a settin
 
 - A thread's mode is picked in the composer and can change at any time. It applies from the next tool call.
 - A new thread takes the default from Settings. The default ships as `full`, as in T3 Code.
-- A bot file may set `maestro.max_mode`. The thread's mode is then never broader than that for this bot.
+- A bot file may set `staff.max_mode`. The thread's mode is then never broader than that for this bot.
 
 ## 2. Tool kinds
 
@@ -45,4 +45,4 @@ A run started by a routine or by an incoming message has nobody to answer a ques
 Blocked in every mode, in code:
 
 - pi `bash` commands that delete the home folder, system folders or `/`, `mkfs`, `dd` to a disk, fork bombs and `sudo`. This checks the command text; it is not a sandbox (security.md §5).
-- File tools that touch `~/.ssh`, `~/Library/Keychains` or Maestro's state folder.
+- File tools that touch `~/.ssh`, `~/Library/Keychains` or Staff's state folder.

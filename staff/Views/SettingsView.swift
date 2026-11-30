@@ -4,7 +4,7 @@ struct SettingsView: View {
   @ObservedObject private var pi = PiSettings.shared
   @AppStorage("pi_model") private var model = "cliauthproxy/gpt-6.1-sol"
   // The folder whose .agents/agents/*.md files are the bots.
-  @AppStorage("workspace_dir") private var workspace = "~/Maestro"
+  @AppStorage("workspace_dir") private var workspace = "~/Staff"
   private enum Page: String {
     case providers = "Providers"
     case mcp = "MCP servers"
@@ -28,7 +28,7 @@ struct SettingsView: View {
         }.padding()
       } else {
         Form {
-          TextField("Workspace folder", text: $workspace, prompt: Text("~/Maestro"))
+          TextField("Workspace folder", text: $workspace, prompt: Text("~/Staff"))
             .onSubmit { BotLibrary.shared.reload() }
           Button("Providers") { page = .providers }
           Button("MCP servers") { page = .mcp }

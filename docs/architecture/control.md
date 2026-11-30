@@ -1,6 +1,6 @@
 # App control
 
-The benchmark is T3 Code, where an agent in one thread can read other threads, message them, start new ones and schedule work. Maestro's bots can do the same from any chat, and the same commands are open to outside agents over a local socket.
+The benchmark is T3 Code, where an agent in one thread can read other threads, message them, start new ones and schedule work. Staff's bots can do the same from any chat, and the same commands are open to outside agents over a local socket.
 
 Example: Udit asks Luffy in one chat to "get Nami to list this week's applications and have Robin draft follow-ups". Luffy calls `list_threads`, finds Nami's chat, `send_to_thread` there, then `create_thread` with Robin and a task. The replies come back to Luffy's chat.
 
@@ -23,7 +23,7 @@ Always on for every bot. The kind of each is in permissions.md §2.
 
 ## 2. Bots and routines are files
 
-Bots live in `.agents/agents/<bot>.md` and routines in `.agents/maestro/routines/<id>.md` (routines.md), so a bot creates or changes a bot or a routine by writing the file with the ordinary file tools; the loader picks it up (bot-files.md §4). A routine a bot writes arrives off, like any routine, unless the thread's mode is `full`.
+Bots live in `.agents/agents/<bot>.md` and routines in `.agents/staff/routines/<id>.md` (routines.md), so a bot creates or changes a bot or a routine by writing the file with the ordinary file tools; the loader picks it up (bot-files.md §4). A routine a bot writes arrives off, like any routine, unless the thread's mode is `full`.
 
 ## 3. Hand-offs
 
@@ -36,10 +36,10 @@ Hand-offs inside a group stay an `@bot` mention in the reply (requirements.md §
 
 ## 5. Outside agents
 
-The running app listens on a Unix socket in the state folder: file mode 0600, no network port. A small `maestro` command sends the same commands plus `thread.send` as the user and `events` (a stream of run events) as JSON lines. Used by other agent tools (Claude Code, T3 Code) and by the tests (operations.md §5).
+The running app listens on a Unix socket in the state folder: file mode 0600, no network port. A small `staff` command sends the same commands plus `thread.send` as the user and `events` (a stream of run events) as JSON lines. Used by other agent tools (Claude Code, T3 Code) and by the tests (operations.md §5).
 
 ```
-maestro threads
-maestro send <thread> "text"
-maestro read <thread>
+staff threads
+staff send <thread> "text"
+staff read <thread>
 ```

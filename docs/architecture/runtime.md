@@ -39,8 +39,8 @@ A run's steps:
 
 1. Get or create the session (§5). Move the run to `running`.
 2. Build the input: for a group, every message after `seen_seq`, formatted as `[Name]: text` lines, then the new message. Set `seen_seq` to the thread's `last_seq` in the same transaction.
-3. The context builder supplies the per-run blocks (context.md §3) through the Maestro extension's `before_agent_start` handler.
-4. `session.prompt(input)`. Map pi events to Maestro events (§8).
+3. The context builder supplies the per-run blocks (context.md §3) through the Staff extension's `before_agent_start` handler.
+4. `session.prompt(input)`. Map pi events to Staff events (§8).
 5. On `agent_settled`: write the final text to the bot's message (`status: complete`), store usage, move the run to `completed` (or `failed` with the mapped error), and start the next queued run.
 
 ## 4. Sessions and episodes
@@ -63,15 +63,15 @@ const { session } = await createAgentSession({
   sessionManager: existing ? SessionManager.open(jsonlPath) : SessionManager.create(bot.workDir, sessionsDir),
   resourceLoader, // AGENTS.md from the workspace, the bot body as a context file, the bot's skills only
   excludeTools: deniedBuiltIns(bot.tools), // pi built-ins the bot may not use (files, bash)
-  customTools: maestroTools(bot), // §7
+  customTools: staffTools(bot), // §7
 });
-await session.bindExtensions({ uiContext: maestroUi(runId) });
+await session.bindExtensions({ uiContext: staffUi(runId) });
 ```
 
 - **Why `excludeTools`, not `tools`:** a `tools` list restricts the session and hides MCP and codemode tools (pi `examples/sdk/14-codemode-mcp.ts`).
 - **Resource loader per bot:** loads the workspace `AGENTS.md`, the bot file's body, and only the skills the bot lists. It does not walk up from `cwd` (bot work folders sit under the workspace, so the workspace `AGENTS.md` is loaded once, explicitly).
-- **The Maestro extension** is one factory, given to every session. It registers the `tool_call` gate (permissions.md §3), the `before_agent_start` context blocks, and the event mapping.
-- **MCP:** pi's MCP extension keeps its connections per extension instance (assumption A2). The core gives every session the same transports through `McpExtensionOptions.createTransport`, so each MCP server runs once. If A2 fails, MCP tools are wrapped as Maestro custom tools that call one shared MCP client.
+- **The Staff extension** is one factory, given to every session. It registers the `tool_call` gate (permissions.md §3), the `before_agent_start` context blocks, and the event mapping.
+- **MCP:** pi's MCP extension keeps its connections per extension instance (assumption A2). The core gives every session the same transports through `McpExtensionOptions.createTransport`, so each MCP server runs once. If A2 fails, MCP tools are wrapped as Staff custom tools that call one shared MCP client.
 - **Code mode:** off unless the bot file asks for it (requirements.md §7).
 - **Live sessions:** disposed after 10 minutes idle, or least recently used first when more than 24 are live. Reopening reads the JSONL (about 10 ms; to measure, assumption A1).
 
@@ -87,7 +87,7 @@ The tools are in control.md; the mechanics here apply to all of them. A hand-off
 
 Hand-off text is marked as coming from a bot, never from the user (security.md §3).
 
-## 7. Maestro tools
+## 7. Staff tools
 
 Always on for every bot, defined in the core, gated like any tool:
 
@@ -99,9 +99,9 @@ Always on for every bot, defined in the core, gated like any tool:
 
 On when the bot's `tools` allow it: mail tools, calendar tools, `messages_send`, and pi's file and shell tools. Their kinds are in permissions.md §2. Each tool returns a short `label` for the UI ("Searching mail: unread in inbox") built by the tool, never by the shell. Memory and the state file are ordinary files, so pi's file tools cover them (context.md §4).
 
-## 8. pi events to Maestro events
+## 8. pi events to Staff events
 
-| pi | Maestro |
+| pi | Staff |
 |---|---|
 | `message_update` text delta | `run.text` (merged, 33 ms) |
 | `tool_execution_start` | `tool_calls` row, `run.tool` running |

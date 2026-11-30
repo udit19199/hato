@@ -37,7 +37,7 @@ Connection (Google, IMAP, MCP) 1 ── * MailMessage (cache)
 | MemoryEntry | A lasting fact | `mem_<ulid>` | `memory_entries` + `memory_journal` |
 | Connection | A signed-in account or server | `con_<ulid>` | `connections`; secret in Keychain |
 | ChannelConversation | One outside chat (an iMessage chat) bound to a thread | `chc_<ulid>` | `channel_conversations` |
-| ChannelMessage | Link between an outside message and a Maestro message | outside guid | `channel_messages` |
+| ChannelMessage | Link between an outside message and a Staff message | outside guid | `channel_messages` |
 
 IDs are ULIDs with a type prefix, so they sort by time and a wrong kind of id is visible in logs. Bots and routines use their file stem because users write them in files and in `@mentions`.
 

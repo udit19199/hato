@@ -22,14 +22,14 @@ struct AppShell: View {
             conversationStore.load()
             selectMostRecentIfNeeded()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .maestroSettings)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .staffSettings)) { _ in
             showSettings = true
         }
         .onChange(of: conversationStore.selectedConversationID) { _, newValue in
             if newValue != nil { showSettings = false }
             if newValue == nil { selectMostRecentIfNeeded() }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .maestroNewChat)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .staffNewChat)) { _ in
             showSettings = false
             showNewChatSheet = true
         }

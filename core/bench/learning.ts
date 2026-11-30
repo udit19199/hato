@@ -31,14 +31,14 @@ const token = creds.origins["https://api.excalidraw.com"]?.accessToken;
 if (!token) throw new Error("no excalidraw token; run `excalidraw login`");
 
 const iso = new Date().toISOString().replace(/[:.]/g, "-");
-const outParent = argValue("--out") ?? join(homedir(), "Workspace/local/maestro/bench-2026-11-28");
+const outParent = argValue("--out") ?? join(homedir(), "Workspace/local/staff/bench-2026-11-28");
 const runDir = join(outParent, `learning-${mode}-${iso}`);
 mkdirSync(join(runDir, "agent"), { recursive: true });
 
 const hhmmss = new Date().toISOString().slice(11, 19).replace(/:/g, "");
 const title = `Bench ${task} ${mode} ${hhmmss}`;
 
-const modelsPath = join(homedir(), "Library/Application Support/Maestro/pi/agent/models.json");
+const modelsPath = join(homedir(), "Library/Application Support/Staff/pi/agent/models.json");
 const runtime = await ModelRuntime.create({ modelsPath, authPath: join(runDir, "auth.json") });
 const model = runtime.getModel(provider, modelId);
 if (!model) throw new Error(`model ${modelSpec} not found in runtime`);
@@ -169,7 +169,7 @@ if (sceneLink) {
         jsonrpc: "2.0",
         id: 1,
         method: "initialize",
-        params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "maestro-bench", version: "0" } },
+        params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "staff-bench", version: "0" } },
       }),
     });
     // The server is stateless in practice: no mcp-session-id header comes back and

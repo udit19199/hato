@@ -9,7 +9,7 @@ Steps 1, 3, 4 and the group part of 5 of the old plan are built on branch `build
 | # | Step | Done when |
 |---|---|---|
 | 1 | **Real bot files**: the app and core load bots from the workspace's `.agents/agents/*.md`; the app's own `definition.json` library is removed after import | Udit's eleven Captains appear in the app and Luffy hands a question to Nami in a group |
-| 2 | **App control**: control.md tools, the socket and the `maestro` command | Luffy, from one chat, starts a thread with Nami and gets her answer back; `maestro send` does the same from a terminal |
+| 2 | **App control**: control.md tools, the socket and the `staff` command | Luffy, from one chat, starts a thread with Nami and gets her answer back; `staff send` does the same from a terminal |
 | 3 | **Memory**: memory repo sections, file tools scoped to it, the write queue with git, state files | A fact Nami saves in one chat is used by Jinbei in another, and appears as a commit in `~/memory` |
 | 4 | **Routines and dreaming** | An 08:00 routine runs with the window closed; the dream routine proposes edits to memory |
 | 5 | **Mail and calendar on the core** | App-password sign-in in under 2 minutes; every mail and calendar tool works |
@@ -22,10 +22,10 @@ Each "Done when" is checked with the real Captains (decision D20).
 ## 2. Migrating data
 
 - `conversations.json` → threads (direct or group, by member count) and messages, one episode each, marked imported.
-- `bots/<id>/definition.json` → a bot file in the workspace's `.agents/agents/`; the old files are copied to `~/Workspace/local/maestro/backup-<date>/` first. There is no ledger to migrate.
+- `bots/<id>/definition.json` → a bot file in the workspace's `.agents/agents/`; the old files are copied to `~/Workspace/local/staff/backup-<date>/` first. There is no ledger to migrate.
 - Old pi session folders are not carried over. The first new message in an imported thread opens a new episode with a carry-over built from the imported transcript.
 - `mail.json` app password → Keychain, then the file is removed (after the user's yes).
 
 ## 3. What gets deleted from today's code
 
-`PiRPC.swift`, `PiSessions.swift`, `PiProtocol.swift`, `ConversationStore.swift`'s JSON persistence and `maestro-pi.ts` once their steps land. `MacCalendar.swift` stays as the EventKit side of host requests.
+`PiRPC.swift`, `PiSessions.swift`, `PiProtocol.swift`, `ConversationStore.swift`'s JSON persistence and `staff-pi.ts` once their steps land. `MacCalendar.swift` stays as the EventKit side of host requests.

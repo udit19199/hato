@@ -46,7 +46,7 @@ function textOf(content: unknown): string {
 }
 
 for (const mode of ["direct", "codemode", "hybrid"] as const) {
-  const dir = mkdtempSync(join(tmpdir(), `maestro-probe-${mode}-`));
+  const dir = mkdtempSync(join(tmpdir(), `staff-probe-${mode}-`));
   const faux = fauxProvider({ provider: "faux", models: [{ id: "m", contextWindow: 10_000_000 }], tokensPerSecond: 1e9 });
   const runtime = await ModelRuntime.create({ modelsPath: null, authPath: join(dir, "auth.json"), allowModelNetwork: false });
   runtime.registerNativeProvider(faux.provider);

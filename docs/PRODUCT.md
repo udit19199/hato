@@ -1,6 +1,6 @@
 # Product
 
-Maestro is an open-source Mac app where named bots do one person's work. Each user runs their own copy; there is no Maestro server or account.
+Staff is an open-source Mac app where named bots do one person's work. Each user runs their own copy; there is no Staff server or account.
 
 - **Bots are files.** Each bot is `.agents/agents/<bot>.md` in the user's workspace, with skills in `.agents/skills/`. Other agent tools can read the same files.
 - **Threads stay separate.** A bot in three chats runs as three separate contexts. It keeps track of its open work and lasting facts across all of them, so nothing is forgotten and nothing leaks between chats.

@@ -1,6 +1,6 @@
 //
-//  MaestroApp.swift
-//  maestro
+//  StaffApp.swift
+//  staff
 //
 //  Created by Udit Agarwal on 19/06/26.
 //
@@ -8,7 +8,7 @@
 import SwiftUI
 
 @main
-struct MaestroApp: App {
+struct StaffApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     init() {
@@ -23,18 +23,18 @@ struct MaestroApp: App {
         .defaultSize(width: 900, height: 600)
         .commands {
             CommandGroup(replacing: .appSettings) {
-                Button("Settings…") { NotificationCenter.default.post(name: .maestroSettings, object: nil) }
+                Button("Settings…") { NotificationCenter.default.post(name: .staffSettings, object: nil) }
                     .keyboardShortcut(",", modifiers: .command)
             }
             CommandGroup(replacing: .newItem) {
                 Button("New Chat") {
-                    NotificationCenter.default.post(name: .maestroNewChat, object: nil)
+                    NotificationCenter.default.post(name: .staffNewChat, object: nil)
                 }
                 .keyboardShortcut("n", modifiers: .command)
             }
         }
 
-        MenuBarExtra("Maestro", systemImage: "bubble.left.and.bubble.right") {
+        MenuBarExtra("Staff", systemImage: "bubble.left.and.bubble.right") {
             MenuBarContent()
         }
 
@@ -44,16 +44,16 @@ struct MaestroApp: App {
 
 private struct MenuBarContent: View {
     var body: some View {
-        Button("Open Maestro") {
+        Button("Open Staff") {
             AppDelegate.activateMainWindow()
         }
         Button("New Chat") {
-            NotificationCenter.default.post(name: .maestroNewChat, object: nil)
+            NotificationCenter.default.post(name: .staffNewChat, object: nil)
         }
         Divider()
         Button("Settings…") {
             AppDelegate.activateMainWindow()
-            NotificationCenter.default.post(name: .maestroSettings, object: nil)
+            NotificationCenter.default.post(name: .staffSettings, object: nil)
         }
         .keyboardShortcut(",", modifiers: .command)
         Divider()
@@ -65,6 +65,6 @@ private struct MenuBarContent: View {
 }
 
 extension Notification.Name {
-    static let maestroSettings = Notification.Name("maestroSettings")
-    static let maestroNewChat = Notification.Name("maestroNewChat")
+    static let staffSettings = Notification.Name("staffSettings")
+    static let staffNewChat = Notification.Name("staffNewChat")
 }

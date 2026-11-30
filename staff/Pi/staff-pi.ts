@@ -7,12 +7,12 @@ import { Type } from "typebox";
 
 export default function (pi: ExtensionAPI) {
   mail(pi);
-  // Maestro delivers the message: it reads the notify below and wakes the other bot.
+  // Staff delivers the message: it reads the notify below and wakes the other bot.
   pi.registerTool({
     name: "message_bot",
     label: "Message bot",
     description:
-      "Send a message to another Maestro bot by name. It replies later in a new message to you; do not wait for it.",
+      "Send a message to another Staff bot by name. It replies later in a new message to you; do not wait for it.",
     parameters: Type.Object({
       to: Type.String({ description: "Exact name of the bot" }),
       message: Type.String({ description: "What you need from that bot, with all needed context" }),
@@ -23,7 +23,7 @@ export default function (pi: ExtensionAPI) {
   });
   pi.on("tool_call", async (event, ctx) => {
     if (event.toolName !== "message_bot") return;
-    const bots = (process.env.MAESTRO_BOTS ?? "").split("\n").filter(Boolean);
+    const bots = (process.env.STAFF_BOTS ?? "").split("\n").filter(Boolean);
     const input = event.input as { to: string };
     if (!bots.includes(input.to)) {
       return { block: true, reason: `No bot named "${input.to}". Bots: ${bots.join(", ") || "none"}.` };
@@ -35,8 +35,8 @@ export default function (pi: ExtensionAPI) {
     if (!directory) throw new Error("Missing pi configuration directory");
     return ModelRuntime.create({ authPath: join(directory, "auth.json"), modelsPath: join(directory, "models.json") });
   };
-  pi.registerCommand("maestro-providers", {
-    description: "List pi providers for Maestro",
+  pi.registerCommand("staff-providers", {
+    description: "List pi providers for Staff",
     async handler(_, ctx) {
       const models = await runtime();
       ctx.ui.notify(JSON.stringify({ providers: models.getProviders().map(provider => ({
@@ -48,8 +48,8 @@ export default function (pi: ExtensionAPI) {
       })) }), "info");
     },
   });
-  pi.registerCommand("maestro-connect", {
-    description: "Sign in to a pi provider from Maestro",
+  pi.registerCommand("staff-connect", {
+    description: "Sign in to a pi provider from Staff",
     async handler(args, ctx) {
       const [provider, method] = args.trim().split(/\s+/);
       if (!provider || (method !== "api_key" && method !== "oauth")) throw new Error("Choose a provider and login method");
@@ -63,7 +63,7 @@ export default function (pi: ExtensionAPI) {
               if (!value) throw new Error("Sign-in cancelled");
               return value;
             }
-            const value = await ctx.ui.input(prompt.type === "secret" ? "maestro.secret" : prompt.message, prompt.message);
+            const value = await ctx.ui.input(prompt.type === "secret" ? "staff.secret" : prompt.message, prompt.message);
             if (!value?.trim()) throw new Error("Sign-in cancelled");
             return value.trim();
           },
@@ -88,7 +88,7 @@ export default function (pi: ExtensionAPI) {
 
 // Mail: one Gmail account over IMAP and SMTP with an app password, no Google Cloud project.
 // Settings > Mail and Calendar saves { address, password } to mail.json (owner-only) in pi's agent folder.
-// Calendar: the Mac's calendars (which sync Google Calendar), run by Maestro itself through EventKit.
+// Calendar: the Mac's calendars (which sync Google Calendar), run by Staff itself through EventKit.
 // ponytail: one account, plain-text mail, no attachments, no invites; add them when a bot needs them.
 const mailPath = join(process.env.PI_CODING_AGENT_DIR ?? "", "mail.json");
 const setup = "Settings > Mail and Calendar";
@@ -254,7 +254,7 @@ async function compose(run: Run, from: string, params: Draft) {
   const lines = [`From: ${from}`, `To: ${params.to}`];
   if (params.cc) lines.push(`Cc: ${params.cc}`);
   lines.push(`Subject: =?UTF-8?B?${Buffer.from(params.subject).toString("base64")}?=`, `Date: ${new Date().toUTCString()}`,
-    `Message-ID: <${randomUUID()}@maestro.local>`);
+    `Message-ID: <${randomUUID()}@staff.local>`);
   if (params.replyToId) {
     await run(`EXAMINE ${await folder(run, "\\All")}`);
     const [original] = await headersOf(run, [params.replyToId], "MESSAGE-ID REFERENCES");
@@ -277,7 +277,7 @@ async function smtp(address: string, password: string, recipients: string[], mes
   const say = (command: string, code: string) => (io.write(`${command}\r\n`), expect(code));
   try {
     await expect("220");
-    await say("EHLO maestro", "250");
+    await say("EHLO staff", "250");
     await say(`AUTH PLAIN ${Buffer.from(`\0${address}\0${password}`).toString("base64")}`, "235");
     await say(`MAIL FROM:<${address}>`, "250");
     for (const recipient of recipients) await say(`RCPT TO:<${recipient}>`, "250");
@@ -289,11 +289,11 @@ async function smtp(address: string, password: string, recipients: string[], mes
   }
 }
 
-// Calendar requests go to Maestro as an input prompt that it answers with JSON from EventKit.
+// Calendar requests go to Staff as an input prompt that it answers with JSON from EventKit.
 type UI = { ui: { input(title: string, placeholder?: string): Promise<string | undefined> } };
 async function calendar(ctx: UI, request: Record<string, unknown>) {
-  const reply = await ctx.ui.input("maestro.calendar", JSON.stringify(request));
-  if (reply === undefined) throw new Error("The calendar is only available inside the Maestro app.");
+  const reply = await ctx.ui.input("staff.calendar", JSON.stringify(request));
+  if (reply === undefined) throw new Error("The calendar is only available inside the Staff app.");
   const value = JSON.parse(reply);
   if (value.error) throw new Error(value.error);
   return value;
@@ -346,7 +346,7 @@ async function describe(input: Record<string, unknown>, ctx: UI) {
 }
 
 function mail(pi: ExtensionAPI) {
-  pi.registerCommand("maestro-mail-check", {
+  pi.registerCommand("staff-mail-check", {
     description: "Check the saved Gmail address and app password",
     async handler(_, ctx) {
       try {

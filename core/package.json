@@ -1,5 +1,5 @@
 {
-  "name": "maestro-core",
+  "name": "staff-core",
   "private": true,
   "type": "module",
   "dependencies": {

@@ -504,7 +504,7 @@ export class Core {
         return {
           name,
           config: { ...config, exposure: "hidden" as const, toolExposure },
-          source: "maestro-core",
+          source: "staff-core",
           scope: "extension" as const,
         };
       });

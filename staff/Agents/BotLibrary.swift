@@ -6,10 +6,10 @@ import CryptoKit
 final class BotLibrary: ObservableObject {
   static let shared = BotLibrary()
 
-  /// The workspace folder: UserDefaults `workspace_dir`, `~` allowed, default ~/Maestro.
+  /// The workspace folder: UserDefaults `workspace_dir`, `~` allowed, default ~/Staff.
   static var workspace: URL {
     let saved = UserDefaults.standard.string(forKey: "workspace_dir") ?? ""
-    let raw = saved.trimmingCharacters(in: .whitespaces).isEmpty ? "~/Maestro" : saved
+    let raw = saved.trimmingCharacters(in: .whitespaces).isEmpty ? "~/Staff" : saved
     return URL(fileURLWithPath: (raw as NSString).expandingTildeInPath, isDirectory: true)
   }
   static var agentsDirectory: URL {
@@ -38,10 +38,10 @@ final class BotLibrary: ObservableObject {
   func bot(id: UUID) -> BotDefinition? { bots.first { $0.id == id } }
 
   /// Deterministic id from the bot's name, so conversations keep stable bot ids
-  /// across launches: SHA-256 of "maestro-bot:<name>", first 16 bytes,
+  /// across launches: SHA-256 of "staff-bot:<name>", first 16 bytes,
   /// version/variant bits set like a v5 UUID.
   static func idFor(name: String) -> UUID {
-    var bytes = Array(SHA256.hash(data: Data(("maestro-bot:" + name).utf8)).prefix(16))
+    var bytes = Array(SHA256.hash(data: Data(("staff-bot:" + name).utf8)).prefix(16))
     bytes[6] = (bytes[6] & 0x0F) | 0x50
     bytes[8] = (bytes[8] & 0x3F) | 0x80
     return UUID(uuid: (
@@ -77,7 +77,7 @@ final class BotLibrary: ObservableObject {
   }
 
   /// Tiny parser of the leading --- block: top-level scalar `name` and
-  /// `description` (possibly quoted), `display_name` under `maestro:`, body after.
+  /// `description` (possibly quoted), `display_name` under `staff:`, body after.
   static func parseFrontmatter(_ text: String) -> (name: String, displayName: String?, description: String?, body: String)? {
     guard text.hasPrefix("---") else { return nil }
     let lines = text.components(separatedBy: "\n")
@@ -85,13 +85,13 @@ final class BotLibrary: ObservableObject {
     var name: String?
     var displayName: String?
     var description: String?
-    var inMaestro = false
+    var inStaff = false
     var end = 0
     for (index, line) in lines.enumerated() where index > 0 {
       if line == "---" { end = index; break }
       let trimmed = line.trimmingCharacters(in: .whitespaces)
       let isTopLevel = !line.hasPrefix(" ") && !line.hasPrefix("\t")
-      if isTopLevel { inMaestro = trimmed.hasPrefix("maestro:") }
+      if isTopLevel { inStaff = trimmed.hasPrefix("staff:") }
       let scalar = { (key: String) -> String? in
         guard trimmed.hasPrefix(key + ":") else { return nil }
         var value = trimmed.dropFirst(key.count + 1).trimmingCharacters(in: .whitespaces)
@@ -102,7 +102,7 @@ final class BotLibrary: ObservableObject {
       }
       if isTopLevel, let found = scalar("name") { name = found }
       if isTopLevel, let found = scalar("description") { description = found }
-      if inMaestro, !isTopLevel, let found = scalar("display_name") { displayName = found }
+      if inStaff, !isTopLevel, let found = scalar("display_name") { displayName = found }
     }
     guard end > 0, let name, !name.isEmpty else { return nil }
     let body = lines[(end + 1)...].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)

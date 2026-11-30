@@ -1,7 +1,7 @@
 ---
 name: nami
 description: Reads job postings and hands Jinbei the skills Udit must learn.
-maestro:
+staff:
   tools: [read]
 ---
 

@@ -1,7 +1,7 @@
 import EventKit
 import Foundation
 
-/// Runs the calendar tools from maestro-pi.ts on the Mac's calendars, which sync Google Calendar
+/// Runs the calendar tools from staff-pi.ts on the Mac's calendars, which sync Google Calendar
 /// once the account is added in System Settings > Internet Accounts.
 // ponytail: new events go to the default calendar; no invites (EventKit cannot add attendees),
 // and changes to a repeating event touch only the first occurrence.
@@ -33,7 +33,7 @@ enum MacCalendar {
       let request = try JSONDecoder().decode(Request.self, from: Data(json.utf8))
       guard await requestAccess() else {
         throw PiError.message(
-          "Maestro cannot use your calendar. Allow it in System Settings > Privacy & Security > Calendars.")
+          "Staff cannot use your calendar. Allow it in System Settings > Privacy & Security > Calendars.")
       }
       reply = try run(request)
     } catch {

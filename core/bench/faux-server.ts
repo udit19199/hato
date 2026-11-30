@@ -6,10 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
-const dir = mkdtempSync(join(tmpdir(), "maestro-server-test-"));
+const dir = mkdtempSync(join(tmpdir(), "staff-server-test-"));
 const child = spawn("node", ["src/server.ts", "--models", join(dir, "models.json"), "--auth", join(dir, "auth.json"), "--sessions", join(dir, "sessions"), "--runs", join(dir, "runs")], {
   cwd: new URL("..", import.meta.url).pathname,
-  env: { ...process.env, MAESTRO_SERVER_FAUX: "1" },
+  env: { ...process.env, STAFF_SERVER_FAUX: "1" },
   stdio: ["pipe", "pipe", "inherit"],
 });
 

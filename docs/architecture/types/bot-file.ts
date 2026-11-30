@@ -1,4 +1,4 @@
-// Frontmatter of the workspace files: bots (.agents/agents/<id>.md) and routines (.agents/maestro/routines/<id>.md).
+// Frontmatter of the workspace files: bots (.agents/agents/<id>.md) and routines (.agents/staff/routines/<id>.md).
 // Written by people, so the loader validates every field and reports errors per field path (bot-files.md §4).
 
 import type { EffectClass, PolicyRule, ThinkingLevel } from "./domain.ts";
@@ -7,12 +7,12 @@ import type { EffectClass, PolicyRule, ThinkingLevel } from "./domain.ts";
 export interface BotFileFrontmatter {
   name: string; // must equal the file stem
   description: string; // max 1024 chars
-  model?: "inherit"; // other tools read this; Maestro reads maestro.model
-  tools?: string; // Claude-style list for other tools, e.g. "Read, Grep"; Maestro reads maestro.tools
-  maestro: BotFileMaestro;
+  model?: "inherit"; // other tools read this; Staff reads staff.model
+  tools?: string; // Claude-style list for other tools, e.g. "Read, Grep"; Staff reads staff.tools
+  staff: BotFileStaff;
 }
 
-export interface BotFileMaestro {
+export interface BotFileStaff {
   version: 1;
   display_name?: string; // default: name with a capital letter
   model?: string; // "provider/model", e.g. "relay/claude-sonnet-5-5"; default: workspace default
@@ -42,7 +42,7 @@ export type RoutineScheduleFile =
 export interface RoutineFileFrontmatter {
   name: string; // must equal the file stem
   description: string;
-  maestro: {
+  staff: {
     version: 1;
     bots: string[]; // bot ids, at least one
     lead?: string; // one of bots; default the first

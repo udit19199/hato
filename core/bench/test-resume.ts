@@ -6,7 +6,7 @@ import { fauxProvider, fauxAssistantMessage, fauxText } from "@earendil-works/pi
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { Core } from "../src/core.ts";
 
-const dir = mkdtempSync(join(tmpdir(), "maestro-resume-"));
+const dir = mkdtempSync(join(tmpdir(), "staff-resume-"));
 const sessions = join(dir, "sessions");
 async function makeCore() {
   const faux = fauxProvider({ provider: "faux", models: [{ id: "m", contextWindow: 10_000_000 }], tokensPerSecond: 1e9 });

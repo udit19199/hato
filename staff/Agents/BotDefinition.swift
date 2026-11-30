@@ -4,7 +4,7 @@ import Foundation
 /// runs with (description, model, tools); the app only needs a name and an id.
 struct BotDefinition: Identifiable, Equatable, Sendable {
   var id: UUID
-  // Display name: `maestro.display_name`, else the capitalised file `name`.
+  // Display name: `staff.display_name`, else the capitalised file `name`.
   var name: String
   // One-line description from the bot file's frontmatter.
   var description: String = ""

@@ -32,14 +32,14 @@ Rule: **anything that reaches outside runs at most once; anything inside may be 
 
 ## 4. Backups
 
-- Daily at the first idle moment: `VACUUM INTO backups/maestro-<date>.db`, 7 kept. Session files are not backed up (episodes and carry-overs survive without them).
+- Daily at the first idle moment: `VACUUM INTO backups/staff-<date>.db`, 7 kept. Session files are not backed up (episodes and carry-overs survive without them).
 - The workspace folder is the user's: they can put it in git or iCloud Drive.
 
 ## 5. Testing
 
 Testing is real bots doing real work in the app, driven through the control commands (decision D20).
 
-**(a) Crew runs.** Scripted through the `maestro` command against the built app with a temporary state folder and the real workspace, a real model, each run saved with transcript and timings. The list of crew runs is the "Done when" lines of build-plan.md.
+**(a) Crew runs.** Scripted through the `staff` command against the built app with a temporary state folder and the real workspace, a real model, each run saved with transcript and timings. The list of crew runs is the "Done when" lines of build-plan.md.
 
 **(b) Scripted-model checks** are kept only for what a real run cannot force:
 
@@ -59,7 +59,7 @@ A pi upgrade is one PR that bumps the exact version and runs all of the above.
 | A1 | Sessions stay small | 20 sessions, 200 messages each with tool output; measure RSS |
 | A2 | Shared MCP transports | Two sessions, one stdio server through `createTransport`; count server processes |
 | A3 | Sections keep the cache | Two runs, the state file changed between them; read `cacheReadTokens` |
-| A4 | Child covered by app grants | Core reads `chat.db` with Full Disk Access given only to Maestro.app |
+| A4 | Child covered by app grants | Core reads `chat.db` with Full Disk Access given only to Staff.app |
 | A5 | Reply link in `chat.db` | Reply to a message on iPhone; read `thread_originator_guid` |
 | A6 | `node:sqlite` | WAL, FTS5 with `contentless_delete`, 10,000 inserts while reading |
 
