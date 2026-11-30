@@ -12,12 +12,12 @@
     hato/routines/<routine>.md           one routine per file (routines.md)
     state/<bot>.md                          the bot's open work (context.md §4a)
   memory/                                   the memory repo, or wherever memory_dir points
-  .claude/agents  -> ../.agents/agents      links Hato creates and repairs,
+  .claude/agents  -> ../.agents/bots      links Hato creates and repairs,
   .claude/skills  -> ../.agents/skills      so Claude Code and Cursor read the same files
   work/<bot>/                               each bot's working folder for file tools
 ```
 
-The workspace can be any folder that has `.agents/agents/`, for example an existing dotfiles repo (`~/Workspace/dotfiles`), set in Settings; the default is `~/Hato`. A bot file with only `name` and `description` and a body (no `hato:` key) is valid and takes all defaults. `name` may be lower-case; the display name defaults to the capitalised name.
+The workspace can be any folder that has `.agents/bots/`, for example an existing dotfiles repo (`~/Workspace/dotfiles`), set in Settings; the default is `~/Hato`. A bot file with only `name` and `description` and a body (no `hato:` key) is valid and takes all defaults. `name` may be lower-case; the display name defaults to the capitalised name.
 
 There is no standard for agent files across tools (research of 27 Nov 2026: Claude Code, Cursor, OpenCode, Codex, Copilot and Antigravity all differ). They agree on Markdown with YAML frontmatter, `name`, `description`, and the body as the system prompt. Hato uses exactly that shared part at the top level and puts everything of its own under one `hato:` key.
 

@@ -23,7 +23,7 @@ Always on for every bot. The kind of each is in permissions.md §2.
 
 ## 2. Bots and routines are files
 
-Bots live in `.agents/agents/<bot>.md` and routines in `.agents/hato/routines/<id>.md` (routines.md), so a bot creates or changes a bot or a routine by writing the file with the ordinary file tools; the loader picks it up (bot-files.md §4). A routine a bot writes arrives off, like any routine, unless the thread's mode is `full`.
+Bots live in `.agents/bots/<bot>.md` and routines in `.agents/hato/routines/<id>.md` (routines.md), so a bot creates or changes a bot or a routine by writing the file with the ordinary file tools; the loader picks it up (bot-files.md §4). A routine a bot writes arrives off, like any routine, unless the thread's mode is `full`.
 
 ## 3. Hand-offs
 

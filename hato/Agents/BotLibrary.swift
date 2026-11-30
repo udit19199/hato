@@ -13,7 +13,7 @@ final class BotLibrary: ObservableObject {
     return URL(fileURLWithPath: (raw as NSString).expandingTildeInPath, isDirectory: true)
   }
   static var agentsDirectory: URL {
-    workspace.appendingPathComponent(".agents/agents", isDirectory: true)
+    workspace.appendingPathComponent(".agents/bots", isDirectory: true)
   }
 
   /// Every bot gets this folder as a pi skill source: pi lists the skills' names
@@ -49,7 +49,7 @@ final class BotLibrary: ObservableObject {
       bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
   }
 
-  /// Reads every *.md directly in <workspace>/.agents/agents/. No file watcher:
+  /// Reads every *.md directly in <workspace>/.agents/bots/. No file watcher:
   /// the app calls this when it becomes active and when the New Chat sheet opens.
   /// `bots` is published only when a file changed, appeared or went away, and
   /// CoreClient resends the list to the core on every publish.

@@ -94,7 +94,7 @@ enum Snapshot {
       render(SettingsView(), name: "05-settings-\(tag)", dark: dark, in: directory)
       render(
         ContentUnavailableView(
-          "No bots in ~/Hato/.agents/agents",
+          "No bots in ~/Hato/.agents/bots",
           systemImage: "person.crop.circle.badge.questionmark"),
         name: "06-empty-workspace-\(tag)", dark: dark, in: directory)
     }

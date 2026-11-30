@@ -2,7 +2,7 @@
 
 Hato is an open-source Mac app where named bots do one person's work. Each user runs their own copy; there is no Hato server or account.
 
-- **Bots are files.** Each bot is `.agents/agents/<bot>.md` in the user's workspace, with skills in `.agents/skills/`. Other agent tools can read the same files.
+- **Bots are files.** Each bot is `.agents/bots/<bot>.md` in the user's workspace, with skills in `.agents/skills/`. Other agent tools can read the same files.
 - **Threads stay separate.** A bot in three chats runs as three separate contexts. It keeps track of its open work and lasting facts across all of them, so nothing is forgotten and nothing leaks between chats.
 - **Groups and hand-offs.** A chat can hold several bots; bots pass work to each other.
 - **Routines.** Bots run on a schedule or when mail arrives, with the window closed.

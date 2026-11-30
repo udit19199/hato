@@ -3,7 +3,7 @@ import SwiftUI
 struct SettingsView: View {
   @ObservedObject private var pi = PiSettings.shared
   @AppStorage("pi_model") private var model = "cliauthproxy/gpt-6.1-sol"
-  // The folder whose .agents/agents/*.md files are the bots.
+  // The folder whose .agents/bots/*.md files are the bots.
   @AppStorage("workspace_dir") private var workspace = "~/Hato"
   private enum Page: String {
     case providers = "Providers"

@@ -35,7 +35,7 @@ Read in order. Each file owns one concern; other files link to it instead of rep
 |---|---|
 | **Core** | The Node process `hato-core`. It runs pi through the SDK and owns all logic and storage. |
 | **Shell** | `Hato.app`, the SwiftUI app. It draws the UI and provides Mac services (Keychain, EventKit, Messages). |
-| **Bot** | A named agent defined by one file, `.agents/agents/<bot>.md`. |
+| **Bot** | A named agent defined by one file, `.agents/bots/<bot>.md`. |
 | **Thread** | One conversation: direct (one bot), group (several bots), routine, or channel. |
 | **Session** | One pi `AgentSession`: the model context of one bot in one episode of one thread. |
 | **Episode** | One stretch of a thread that shares one session. Desktop threads usually have one; iMessage and routine threads roll to a new episode after a gap. |

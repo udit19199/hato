@@ -1,4 +1,4 @@
-// Frontmatter of the workspace files: bots (.agents/agents/<id>.md) and routines (.agents/hato/routines/<id>.md).
+// Frontmatter of the workspace files: bots (.agents/bots/<id>.md) and routines (.agents/hato/routines/<id>.md).
 // Written by people, so the loader validates every field and reports errors per field path (bot-files.md §4).
 
 import type { EffectClass, PolicyRule, ThinkingLevel } from "./domain.ts";

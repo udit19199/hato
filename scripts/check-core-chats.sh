@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs Udit's real crew through the core, in an isolated home: the bots are the
-# workspace's .agents/agents files and they keep pi's default tools, so this
+# workspace's .agents/bots files and they keep pi's default tools, so this
 # sends one read-only question and nothing else.
 # Usage: check-core-chats.sh [evidence folder]   (HATO_WORKSPACE overrides the workspace)
 set -euo pipefail
