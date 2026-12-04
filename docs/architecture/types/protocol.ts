@@ -1,3 +1,4 @@
+// Not built. Kept for history; see README.md.
 // Core <-> shell wire protocol, version 1. JSON-RPC 2.0, one JSON object per line on the core's stdin/stdout.
 // protocol.md explains ordering, errors and batching. Swift Codable types are generated from the JSON Schema of these.
 

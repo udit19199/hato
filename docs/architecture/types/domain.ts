@@ -1,3 +1,4 @@
+// Not built. Kept for history; see README.md.
 // Hato domain types: the shapes the core stores and the protocol carries.
 // The core defines these in TypeBox with the same names and fields; this file is the reviewed spec.
 

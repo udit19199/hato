@@ -1,3 +1,5 @@
+Not built. Kept for history; see README.md.
+
 # Domain model
 
 The exact fields are in [types/domain.ts](types/domain.ts) and the tables in [schema.sql](schema.sql). This file explains the shape, the life of each thing, and the rules that must always hold.

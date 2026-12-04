@@ -1,3 +1,4 @@
+// Not built. Kept for history; see README.md.
 // Frontmatter of the workspace files: bots (.agents/bots/<id>.md) and routines (.agents/hato/routines/<id>.md).
 // Written by people, so the loader validates every field and reports errors per field path (bot-files.md §4).
 
