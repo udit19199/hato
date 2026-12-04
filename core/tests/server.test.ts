@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -118,6 +119,42 @@ test("the server keeps threads in the store, serves the socket and runs a routin
   boot(server);
   await server.waitFor((e) => e.ev === "routines");
   assert.match(hato("read", "T1"), /beta done/);
+  await server.stop();
+});
+
+test("socket clients hear the routine list when a switch changes", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "hato-routines-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const routines = join(dir, "workspace", ".agents", "hato", "routines");
+  mkdirSync(routines, { recursive: true });
+  writeFileSync(
+    join(routines, "ping.md"),
+    "---\nname: ping\ndescription: Says hello.\nhato:\n  version: 1\n  bots: [beta]\n  schedule: { every_minutes: 60 }\n---\n\nSay hello.\n",
+  );
+  const server = startServer(dir);
+  t.after(() => server.kill());
+  await server.waitFor((e) => e.ev === "ready");
+  boot(server);
+  await server.waitFor((e) => e.ev === "routines");
+
+  const socket = connect(join(dir, "state", "control.sock"));
+  t.after(() => socket.destroy());
+  const lines: Event[] = [];
+  createInterface({ input: socket }).on("line", (line) => lines.push(JSON.parse(line) as Event));
+  const heard = async (match: (e: Event) => boolean): Promise<Event> => {
+    const deadline = Date.now() + 15_000;
+    for (;;) {
+      const hit = lines.find(match);
+      if (hit) return hit;
+      if (Date.now() > deadline) throw new Error(`timed out; lines: ${JSON.stringify(lines.slice(-8))}`);
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  };
+  socket.write(`${JSON.stringify({ id: 1, cmd: "events" })}\n`);
+  await heard((e) => e.id === 1);
+  socket.write(`${JSON.stringify({ id: 2, cmd: "routine", routineId: "ping", enabled: true })}\n`);
+  const event = await heard((e) => (e.event as Event | undefined)?.type === "routines");
+  assert.deepEqual(event.event, { type: "routines", threadId: "", routines: [{ id: "ping", description: "Says hello.", enabled: true }] });
   await server.stop();
 });
 

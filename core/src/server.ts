@@ -89,7 +89,10 @@ function routineList(): RoutineInfo[] {
 }
 
 function sendRoutines(): void {
-  if (store) send({ ev: "routines", routines: routineList() });
+  if (!store) return;
+  const list = routineList();
+  send({ ev: "routines", routines: list });
+  core?.announceRoutines(list);
 }
 
 function runRoutine(id: string): void {

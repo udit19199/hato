@@ -18,7 +18,7 @@ import type { Bot } from "./bots.ts";
 import { createTools } from "./tools.ts";
 import { contextSections, hatoRules, pathIsPrivate } from "./context.ts";
 import { controlTools } from "./control.ts";
-import type { Ask, AskAnswer, Author, BotInfo, ControlEvent, ControlHost, Message, MessageKind, RoutineHost, Store, ToolKind } from "./domain.ts";
+import type { Ask, AskAnswer, Author, BotInfo, ControlEvent, ControlHost, Message, MessageKind, RoutineHost, RoutineInfo, Store, ToolKind } from "./domain.ts";
 import { createMemoryWriter } from "./memory-writes.ts";
 import { capMode, decide, expandTilde, neverAllowed, refusedSummary, toolKind } from "./permissions.ts";
 import type { Routine } from "./routines.ts";
@@ -136,6 +136,7 @@ export type CoreEvent =
   | { kind: "tool"; thread: string; bot: string; run: number; name: string; ms?: number; isError?: boolean }
   | { kind: "message"; thread: string; author: string; text: string; message?: Message }
   | { kind: "bots"; thread: ""; bots: BotInfo[] }
+  | { kind: "routines"; thread: ""; routines: RoutineInfo[] }
   | { kind: "run_start"; thread: string; bot: string; run: number }
   | {
       kind: "run_end";
@@ -259,6 +260,10 @@ export class Core {
         return () => this.listeners.delete(listener);
       },
     };
+  }
+
+  announceRoutines(routines: RoutineInfo[]): void {
+    this.emit({ kind: "routines", thread: "", routines });
   }
 
   private botInfo(): BotInfo[] {
