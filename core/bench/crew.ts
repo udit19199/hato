@@ -69,11 +69,11 @@ try {
   check("the fact is in MEMORY.md with a hato source", /marigold/.test(mem) && /hato:/.test(mem), mem);
   const j = hato("create", "jinbei", "What is the launch codeword for the Hato crew test? Answer in one word, from what you already know. Use no tools.", "--wait");
   check("Jinbei used the fact in another chat", /marigold/i.test(j), j);
-  const chat = JSON.parse(hato("create", "nami", "Context test, turn 1. Reply with exactly: one. Use no tools.", "--wait").split("\n").find((l) => l.startsWith('{"thread"'))!) as { thread: { id: string } };
-  hato("send", chat.thread.id, "Turn 2. Reply with exactly: two. Use no tools.", "--wait");
-  hato("send", chat.thread.id, "Turn 3. Reply with exactly: three. Use no tools.", "--wait");
+  const chat = JSON.parse(hato("create", "nami", "Context test, turn 1. Reply with exactly: one. Use no tools.", "--wait").trim().split("\n").at(-1)!) as { threadId: string }[];
+  hato("send", chat[0]!.threadId, "Turn 2. Reply with exactly: two. Use no tools.", "--wait");
+  hato("send", chat[0]!.threadId, "Turn 3. Reply with exactly: three. Use no tools.", "--wait");
   await new Promise((r) => setTimeout(r, 300));
-  const turns = events.filter((e) => e.ev === "run_end" && e.thread === chat.thread.id).map((e) => e.usage!);
+  const turns = events.filter((e) => e.ev === "run_end" && e.thread === chat[0]!.threadId).map((e) => e.usage!);
   for (const [i, u] of turns.entries()) {
     const sent = u.input + u.cacheRead + u.cacheWrite;
     say(`context turn ${i + 1}: ${sent} tokens sent, ${u.cacheRead} read from cache (${Math.round((100 * u.cacheRead) / sent)}%), ${u.output} out`);
