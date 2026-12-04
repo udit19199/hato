@@ -114,6 +114,7 @@ export function sendToThread(
   host: ControlHost,
   input: { threadId: string; text: string; wake?: boolean; caller?: ControlCaller },
 ): { thread: Thread; message: Message } {
+  host.requireModel();
   const thread = host.store.thread(input.threadId);
   if (!thread) throw new Error(`No thread "${input.threadId}".`);
   checkReach(host, thread, input.caller);
@@ -142,6 +143,7 @@ export function createThread(
     wake?: boolean;
   },
 ): { thread: Thread; message: Message } {
+  host.requireModel();
   if (input.bots.length === 0) throw new Error(`Name at least one bot. Known bots: ${knownBots(host)}.`);
   checkBots(host, input.bots);
   const thread = host.store.createThread({

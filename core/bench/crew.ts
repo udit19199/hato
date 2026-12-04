@@ -21,7 +21,7 @@ const at = new Date(Date.now() + 150_000).toISOString();
 writeFileSync(join(ws, ".agents/hato/routines/hello.md"), `---\nname: hello\ndescription: One line greeting.\nhato:\n  version: 1\n  bots: [nami]\n  schedule: { at: "${at}" }\n---\n\nReply with exactly: routine ran. Use no tools.\n`);
 
 const state = join(dir, "state");
-const child = spawn("node", ["src/server.ts", "--models", join(agent, "models.json"), "--auth", join(agent, "auth.json"), "--sessions", join(state, "sessions"), "--runs", join(state, "runs"), "--state", state, "--workspace", ws], { cwd: join(repo, "core"), stdio: ["pipe", "pipe", "pipe"] });
+const child = spawn("node", ["src/server.ts", "--stdio", "--models", join(agent, "models.json"), "--auth", join(agent, "auth.json"), "--sessions", join(state, "sessions"), "--runs", join(state, "runs"), "--state", state, "--workspace", ws], { cwd: join(repo, "core"), stdio: ["pipe", "pipe", "pipe"] });
 type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number };
 type Event = { ev: string; usage?: Usage; turns?: number; name?: string; thread?: string; threadKind?: string; members?: string[]; parent?: string; author?: string; bot?: string; text?: string; error?: string; routines?: unknown };
 const events: Event[] = [];

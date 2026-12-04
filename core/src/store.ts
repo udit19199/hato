@@ -10,6 +10,7 @@ import type {
   Mode,
   RoutineOutcome,
   SearchHit,
+  SettingKey,
   Store,
   Thread,
   ThreadKind,
@@ -81,7 +82,14 @@ CREATE TABLE routine_runs (
 ) STRICT;
 `;
 
-const MIGRATIONS: string[] = [SCHEMA];
+const SETTINGS_SCHEMA = `
+CREATE TABLE settings (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL CHECK (json_valid(value))
+) STRICT;
+`;
+
+const MIGRATIONS: string[] = [SCHEMA, SETTINGS_SCHEMA];
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 type ThreadRow = {
@@ -470,6 +478,17 @@ class SqliteStore implements Store {
       .prepare("SELECT max(scheduled_for) AS scheduled_for FROM routine_runs WHERE routine_id = ?")
       .get(routineId) as { scheduled_for: string | null };
     return row.scheduled_for ?? undefined;
+  }
+
+  getSetting(key: SettingKey): string | undefined {
+    const row = this.db.prepare("SELECT value FROM settings WHERE key = ?").get(key) as { value: string } | undefined;
+    return row ? (JSON.parse(row.value) as string) : undefined;
+  }
+
+  setSetting(key: SettingKey, value: string): void {
+    this.db
+      .prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value")
+      .run(key, JSON.stringify(value));
   }
 
   close(): void {

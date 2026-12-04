@@ -15,7 +15,7 @@ function startServer(dir: string) {
   const child = spawn(
     "node",
     [
-      "src/server.ts",
+      "src/server.ts", "--stdio",
       "--models", join(dir, "models.json"),
       "--auth", join(dir, "auth.json"),
       "--sessions", join(dir, "state", "sessions"),

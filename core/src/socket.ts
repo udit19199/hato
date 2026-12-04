@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, unlinkSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname } from "node:path";
 import { createInterface } from "node:readline";
-import type { AskAnswer, ControlEvent, ControlHost } from "./domain.ts";
+import { SETTING_KEYS, type AskAnswer, type ControlEvent, type ControlHost } from "./domain.ts";
 import {
   createThread,
   listBots,
@@ -33,6 +33,8 @@ type Request = {
   add?: string[];
   remove?: string[];
   mode?: string;
+  key?: string;
+  value?: string;
 };
 
 function run(host: ControlHost, req: Request): unknown {
@@ -87,6 +89,13 @@ function run(host: ControlHost, req: Request): unknown {
       return setMembers(host, { threadId: req.threadId ?? "", add: req.add, remove: req.remove });
     case "mode":
       return setMode(host, { threadId: req.threadId ?? "", mode: req.mode ?? "" });
+    case "settings":
+      return host.settings();
+    case "set": {
+      const key = SETTING_KEYS.find((name) => name === req.key);
+      if (!key) throw new Error(`Unknown setting "${req.key}". Settings: ${SETTING_KEYS.join(", ")}.`);
+      return host.setSetting(key, req.value ?? "");
+    }
     case "events":
       return undefined;
     default:

@@ -4,48 +4,53 @@
 // by the app's UUID in the protocol; inside the core a bot's id is its name,
 // because that is what people type after @.
 import { createInterface } from "node:readline";
-import { existsSync, mkdirSync, readdirSync, readFileSync, watch } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, watch, type FSWatcher } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { ModelRuntime, type McpServerConfig } from "@earendil-works/pi-coding-agent";
 import { Core, type AskAnswer, type CoreEvent, type Workspace } from "./core.ts";
 import { loadBot, type Bot } from "./bots.ts";
-import type { Mode, RoutineInfo, Store } from "./domain.ts";
+import type { Mode, RoutineInfo, SettingKey, SettingsInfo, Store } from "./domain.ts";
+import { expandTilde } from "./permissions.ts";
 import { loadRoutines, Scheduler, type Routine } from "./routines.ts";
 import { serveControl } from "./socket.ts";
+import { defaultStateDir } from "./state-dir.ts";
 import { openStore } from "./store.ts";
 
 function argValue(flag: string): string | undefined {
   const i = process.argv.indexOf(flag);
   return i >= 0 ? process.argv[i + 1] : undefined;
 }
-const modelsPath = argValue("--models");
-const authPath = argValue("--auth");
-const sessionsDir = argValue("--sessions");
-const runsDir = argValue("--runs");
-if (!modelsPath || !authPath || !sessionsDir || !runsDir) {
-  console.error("want --models <models.json> --auth <auth.json> --sessions <dir> --runs <dir>");
-  process.exit(1);
-}
-const modelsFile: string = modelsPath;
-const authFile: string = authPath;
-const sessionsRoot: string = sessionsDir;
-const runsRoot: string = runsDir;
+const stdio = process.argv.includes("--stdio");
+const flagState = argValue("--state");
+const stateRoot = flagState ?? defaultStateDir();
+const stateDir = stdio && !flagState ? undefined : stateRoot;
+if (stateDir) mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+const olderAppFolder = join(stateRoot, "pi", "agent");
+const authFolder = process.platform === "darwin" && existsSync(join(olderAppFolder, "models.json")) ? olderAppFolder : stateRoot;
+const modelsFile = argValue("--models") ?? join(authFolder, "models.json");
+const authFile = argValue("--auth") ?? join(authFolder, "auth.json");
+const sessionsRoot = argValue("--sessions") ?? join(stateRoot, "sessions");
+const runsRoot = argValue("--runs") ?? join(stateRoot, "runs");
 mkdirSync(sessionsRoot, { recursive: true });
 mkdirSync(runsRoot, { recursive: true });
 
-const stateDir = argValue("--state");
-const workspaceDir = argValue("--workspace");
-if (stateDir) mkdirSync(stateDir, { recursive: true, mode: 0o700 });
 const store: Store | undefined = stateDir ? openStore(join(stateDir, "hato.db")) : undefined;
-const workspace: Workspace | undefined =
-  stateDir && workspaceDir
-    ? {
-        dir: workspaceDir,
-        memoryDir: argValue("--memory") ?? join(workspaceDir, "memory"),
-        stateDir,
-        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      }
-    : undefined;
+let workspaceDir: string = argValue("--workspace") ?? (stdio ? "" : (store?.getSetting("workspace") ?? join(homedir(), "Hato")));
+let memorySetting = argValue("--memory") ?? store?.getSetting("memory") ?? "";
+
+function workspaceFor(dir: string): Workspace {
+  return {
+    dir,
+    memoryDir: memorySetting || join(dir, "memory"),
+    stateDir: stateRoot,
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  };
+}
+
+function agentsPath(...parts: string[]): string | undefined {
+  return workspaceDir ? join(workspaceDir, ".agents", ...parts) : undefined;
+}
 
 const log = (msg: string) => console.error(`[server] ${msg}`);
 const send = (obj: Record<string, unknown>) => process.stdout.write(`${JSON.stringify(obj)}\n`);
@@ -60,8 +65,8 @@ const nameToKey = new Map<string, string>();
 const loadedBots = new Map<string, Bot>();
 const threadMembers = new Map<string, string[]>();
 
-const mcpPath = workspaceDir ? join(workspaceDir, ".agents", "mcp.json") : undefined;
 function loadMcpServers(): Record<string, McpServerConfig> {
+  const mcpPath = agentsPath("mcp.json");
   if (!mcpPath || !existsSync(mcpPath)) return {};
   try {
     const servers = (JSON.parse(readFileSync(mcpPath, "utf8")) as { mcpServers?: Record<string, McpServerConfig> }).mcpServers;
@@ -72,17 +77,17 @@ function loadMcpServers(): Record<string, McpServerConfig> {
     return {};
   }
 }
-const mcpServers = loadMcpServers();
+let mcpServers = loadMcpServers();
 
 let defaultModel = "";
 let core: Core | undefined;
 let control: { close(): void } | undefined;
 let routines: Routine[] = [];
+let watchers: FSWatcher[] = [];
 
 const scheduler = store
   ? new Scheduler({ store, fire: (routine) => requireCore().runRoutine(routine).finally(() => setImmediate(sendRoutines)) })
   : undefined;
-const routinesDir = workspaceDir ? join(workspaceDir, ".agents", "hato", "routines") : undefined;
 
 function routineList(): RoutineInfo[] {
   return routines.map((r) => ({ id: r.id, description: r.description, enabled: store?.routineEnabled(r.id) === true }));
@@ -102,6 +107,7 @@ function runRoutine(id: string): void {
 }
 
 function reloadRoutines(): void {
+  const routinesDir = agentsPath("hato", "routines");
   if (!routinesDir || !scheduler) return;
   const loaded = loadRoutines(routinesDir);
   routines = loaded.routines;
@@ -206,38 +212,121 @@ function toBot(spec: BotSpec): Bot {
   return bot;
 }
 
+function findModel(id: string) {
+  const [provider, ...rest] = id.split("/");
+  return runtime.getModel(provider, rest.join("/"));
+}
+
+function settingsInfo(): SettingsInfo {
+  return {
+    workspace: workspaceDir,
+    model: defaultModel,
+    memory: memorySetting,
+    stateDir: stateRoot,
+    models: runtime.getModels().map((m) => ({ id: `${m.provider}/${m.id}`, name: m.name })),
+  };
+}
+
+function loadBots(): void {
+  const botsDir = agentsPath("bots");
+  const skillsDir = agentsPath("skills");
+  handle({
+    op: "bots",
+    bots:
+      botsDir && existsSync(botsDir)
+        ? readdirSync(botsDir)
+            .filter((name) => name.endsWith(".md"))
+            .map((name) => ({ key: name.slice(0, -3), file: join(botsDir, name), skills: skillsDir && existsSync(skillsDir) ? [skillsDir] : undefined }))
+        : [],
+  });
+}
+
+function watchFolder(dir: string | undefined, reload: () => void): void {
+  if (!dir || !existsSync(dir)) return;
+  let timer: NodeJS.Timeout | undefined;
+  watchers.push(
+    watch(dir, () => {
+      clearTimeout(timer);
+      timer = setTimeout(reload, 300);
+    }),
+  );
+}
+
+function watchFolders(): void {
+  for (const watcher of watchers) watcher.close();
+  watchers = [];
+  watchFolder(agentsPath("hato", "routines"), reloadRoutines);
+  if (!stdio) watchFolder(agentsPath("bots"), loadBots);
+}
+
+function startCore(): void {
+  const model = findModel(defaultModel);
+  const workspace = stateDir && workspaceDir ? workspaceFor(workspaceDir) : undefined;
+  core = new Core({ runtime, model, bots: asBots(), runDir: runsRoot, sessionDir, onEvent: forward, store, workspace, mcpServers });
+  if (!store || !stateDir) return;
+  control = serveControl(
+    core.controlHost({
+      routines: routineList,
+      setRoutine: (id, enabled) => {
+        store.setRoutineEnabled(id, enabled);
+        scheduler?.setRoutines(routines);
+        sendRoutines();
+      },
+      runRoutine,
+      settings: settingsInfo,
+      setSetting: (key, value) => applySetting(store, key, value),
+    }),
+    join(stateDir, "control.sock"),
+  );
+  reloadRoutines();
+  scheduler?.start();
+  watchFolders();
+}
+
+function folderSetting(value: string, allowEmpty: boolean): string {
+  const folder = expandTilde(value, homedir());
+  if (allowEmpty && folder === "") return "";
+  if (!existsSync(folder) || !statSync(folder).isDirectory()) throw new Error(`The folder "${value}" does not exist.`);
+  return folder;
+}
+
+function applyWorkspace(dir: string): void {
+  workspaceDir = dir;
+  mcpServers = loadMcpServers();
+  requireCore().setWorkspace(workspaceFor(dir), mcpServers);
+  if (!stdio) loadBots();
+  reloadRoutines();
+  watchFolders();
+}
+
+function applySetting(db: Store, key: SettingKey, value: string): SettingsInfo {
+  let stored = value;
+  if (key === "model") {
+    const model = findModel(value);
+    if (!model) throw new Error(`Unknown model "${value}".`);
+    defaultModel = value;
+    requireCore().setModel(model);
+  } else if (key === "workspace") {
+    stored = folderSetting(value, false);
+    applyWorkspace(stored);
+  } else {
+    stored = folderSetting(value, true);
+    memorySetting = stored;
+    applyWorkspace(workspaceDir);
+  }
+  db.setSetting(key, stored);
+  requireCore().announceSettings(settingsInfo());
+  return settingsInfo();
+}
+
 function handle(op: Record<string, unknown>): void {
   switch (op.op) {
     case "config": {
-      defaultModel = String(op.defaultModel ?? "");
-      const [provider, ...rest] = defaultModel.split("/");
-      const model = runtime.getModel(provider, rest.join("/"));
-      if (!model) throw new Error(`unknown default model "${defaultModel}"`);
+      const id = String(op.defaultModel ?? "");
+      if (!findModel(id)) throw new Error(`unknown default model "${id}"`);
+      defaultModel = id;
       if (!core) {
-        core = new Core({ runtime, model, bots: asBots(), runDir: runsRoot, sessionDir, onEvent: forward, store, workspace, mcpServers });
-        if (store && stateDir) {
-          control = serveControl(
-            core.controlHost({
-              routines: routineList,
-              setRoutine: (id, enabled) => {
-                store.setRoutineEnabled(id, enabled);
-                scheduler?.setRoutines(routines);
-                sendRoutines();
-              },
-              runRoutine,
-            }),
-            join(stateDir, "control.sock"),
-          );
-          reloadRoutines();
-          scheduler?.start();
-          if (routinesDir && existsSync(routinesDir)) {
-            let timer: NodeJS.Timeout | undefined;
-            watch(routinesDir, () => {
-              clearTimeout(timer);
-              timer = setTimeout(reloadRoutines, 300);
-            });
-          }
-        }
+        startCore();
       } else {
         // The default model is fixed at core construction; a second config recreates
         // the core only when the model actually changed. Sessions persist on disk.
@@ -339,38 +428,22 @@ rl.on("line", (line) => {
 });
 function shutdown(): never {
   scheduler?.stop();
+  for (const watcher of watchers) watcher.close();
   control?.close();
   core?.dispose();
   store?.close();
   process.exit(0);
 }
 
-const standaloneModel = argValue("--model");
-if (standaloneModel && workspaceDir) {
-  const botsDir = join(workspaceDir, ".agents", "bots");
-  if (!stateDir || !existsSync(botsDir)) {
-    console.error(`standalone start needs --state and a bots folder at ${botsDir}`);
-    process.exit(1);
-  }
-  const skillsDir = join(workspaceDir, ".agents", "skills");
-  const loadBots = () =>
-    handle({
-      op: "bots",
-      bots: readdirSync(botsDir)
-        .filter((name) => name.endsWith(".md"))
-        .map((name) => ({ key: name.slice(0, -3), file: join(botsDir, name), skills: existsSync(skillsDir) ? [skillsDir] : undefined })),
-    });
+if (stdio) {
+  rl.on("close", shutdown);
+} else {
+  defaultModel = argValue("--model") ?? store?.getSetting("model") ?? "";
+  if (!findModel(defaultModel)) defaultModel = "";
   loadBots();
-  handle({ op: "config", defaultModel: standaloneModel });
-  let timer: NodeJS.Timeout | undefined;
-  watch(botsDir, () => {
-    clearTimeout(timer);
-    timer = setTimeout(loadBots, 300);
-  });
+  startCore();
   process.on("SIGTERM", shutdown);
   process.on("SIGINT", shutdown);
-} else {
-  rl.on("close", shutdown);
 }
 process.on("uncaughtException", (err) => {
   log(`uncaught: ${err.message}`);

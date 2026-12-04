@@ -32,6 +32,11 @@ async function main(): Promise<void> {
   switch (cmd) {
     case "bots":
     case "events":
+    case "settings":
+      break;
+    case "set":
+      request.key = args[0];
+      request.value = args[1];
       break;
     case "threads":
     case "search":
@@ -60,7 +65,7 @@ async function main(): Promise<void> {
       break;
     default:
       throw new Error(
-        "usage: hato bots | threads [query] | read <thread> | search <query> | send <thread> <text> [--wait] | create <bot[,bot]> <text> [--title t] [--wait] | members <thread> [--add a,b] [--remove c] | mode <thread> <mode> | events",
+        "usage: hato bots | settings | set <workspace|model|memory> <value> | threads [query] | read <thread> | search <query> | send <thread> <text> [--wait] | create <bot[,bot]> <text> [--title t] [--wait] | members <thread> [--add a,b] [--remove c] | mode <thread> <mode> | events",
       );
   }
 

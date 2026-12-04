@@ -2,7 +2,7 @@
 
 An app for custom bots, built as a server and its clients.
 
-- **Core** (`core/`, TypeScript on the pi SDK): one Node process that runs every bot, owns all state and serves a local Unix socket. Start it alone with `node core/src/server.ts --state <dir> --workspace <dir> --model <provider/id>` plus the model, auth, session and run paths.
+- **Core** (`core/`, TypeScript on the pi SDK): one Node process that runs every bot, owns all state and serves a local Unix socket. Start it alone with `node core/src/server.ts`; every flag (`--state`, `--workspace`, `--model`, `--memory`, `--models`, `--auth`, `--sessions`, `--runs`) is optional and beats the stored setting. Workspace, model and memory folder are settings in the store, read and changed over the socket (`settings`, `set`). A parent app that sends JSON ops on stdin passes `--stdio`.
 - **Clients** talk to the core over that socket: the Rune client (`client/`, Rust, Mac and Linux), the `hato` command (`core/bin/hato.ts`) and any outside agent. The socket commands are in `core/src/socket.ts`; a client can do nothing the socket cannot.
 - **SwiftUI app** (`hato/`): the earlier Mac client, which starts the core as its child over stdio. It is being replaced by the Rune client.
 - **Bots** are the workspace's `.agents/bots/<bot>.md` files; the core loads and watches them. Skills live in `.agents/skills/`, MCP servers in `.agents/mcp.json`, routines in `.agents/hato/routines/`.

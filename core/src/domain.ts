@@ -52,7 +52,13 @@ export type SearchHit = {
 
 export type RoutineOutcome = "ran" | "failed" | "skipped_overlap" | "missed";
 
+export const SETTING_KEYS = ["workspace", "model", "memory"] as const;
+export type SettingKey = (typeof SETTING_KEYS)[number];
+
 export interface Store {
+  getSetting(key: SettingKey): string | undefined;
+  setSetting(key: SettingKey, value: string): void;
+
   createThread(input: {
     id?: string;
     kind: ThreadKind;
@@ -101,10 +107,20 @@ export type RoutineHost = {
   runRoutine(id: string): void;
 };
 
+export type ModelInfo = { id: string; name: string };
+
+export type SettingsInfo = { workspace: string; model: string; memory: string; stateDir: string; models: ModelInfo[] };
+
+export type SettingsHost = {
+  settings(): SettingsInfo;
+  setSetting(key: SettingKey, value: string): SettingsInfo;
+};
+
 export type ControlEvent = { type: string; threadId: string; [field: string]: unknown };
 
-export interface ControlHost extends RoutineHost {
+export interface ControlHost extends RoutineHost, SettingsHost {
   store: Store;
+  requireModel(): void;
   stop(threadId: string): void;
   remove(threadId: string): void;
   answer(id: string, answer: AskAnswer): void;

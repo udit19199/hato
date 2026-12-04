@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 const dir = mkdtempSync(join(tmpdir(), "hato-server-test-"));
-const child = spawn("node", ["src/server.ts", "--models", join(dir, "models.json"), "--auth", join(dir, "auth.json"), "--sessions", join(dir, "sessions"), "--runs", join(dir, "runs")], {
+const child = spawn("node", ["src/server.ts", "--stdio", "--models", join(dir, "models.json"), "--auth", join(dir, "auth.json"), "--sessions", join(dir, "sessions"), "--runs", join(dir, "runs")], {
   cwd: new URL("..", import.meta.url).pathname,
   env: { ...process.env, HATO_SERVER_FAUX: "1" },
   stdio: ["pipe", "pipe", "inherit"],

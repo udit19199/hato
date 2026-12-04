@@ -216,11 +216,31 @@ test("thread ids, defaults, setters and list filters", () => {
   store.close();
 });
 
+test("a version 1 database upgrades with its threads and gains settings", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hato-store-"));
+  const path = join(dir, "hato.db");
+  const first = openStore(path);
+  const thread = first.createThread({ kind: "direct", title: "Old", members: ["mail"] });
+  first.close();
+  const raw = new DatabaseSync(path);
+  raw.exec("DROP TABLE settings");
+  raw.exec("PRAGMA user_version = 1");
+  raw.close();
+  const store = openStore(path);
+  assert.equal(store.thread(thread.id)?.title, "Old");
+  assert.equal(store.getSetting("model"), undefined);
+  store.setSetting("model", "faux/m");
+  store.setSetting("model", "faux/n");
+  assert.equal(store.getSetting("model"), "faux/n");
+  store.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test("a database newer than the schema is refused", () => {
   const dir = mkdtempSync(join(tmpdir(), "hato-store-"));
   const path = join(dir, "hato.db");
   const raw = new DatabaseSync(path);
-  raw.exec("PRAGMA user_version = 2");
+  raw.exec("PRAGMA user_version = 3");
   raw.close();
   assert.throws(() => openStore(path), /newer/);
   rmSync(dir, { recursive: true, force: true });

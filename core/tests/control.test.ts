@@ -174,6 +174,12 @@ class FakeStore implements Store {
     return this.routines.get(routineId)?.last || undefined;
   }
 
+  getSetting(): undefined {
+    return undefined;
+  }
+
+  setSetting(): void {}
+
   close(): void {}
 }
 
@@ -211,6 +217,9 @@ class FakeHost implements ControlHost {
   routines = () => [{ id: "sweep", description: "Sweep.", enabled: false }];
   setRoutine(): void {}
   runRoutine(): void {}
+  requireModel(): void {}
+  settings = () => ({ workspace: "", model: "", memory: "", stateDir: "", models: [] });
+  setSetting = this.settings;
 
   subscribe(listener: (event: ControlEvent) => void): () => void {
     this.listeners.add(listener);

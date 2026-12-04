@@ -18,7 +18,7 @@ import type { Bot } from "./bots.ts";
 import { createTools } from "./tools.ts";
 import { contextSections, hatoRules, pathIsPrivate } from "./context.ts";
 import { controlTools } from "./control.ts";
-import type { Ask, AskAnswer, Author, BotInfo, ControlEvent, ControlHost, Message, MessageKind, RoutineHost, RoutineInfo, Store, ToolKind } from "./domain.ts";
+import type { Ask, AskAnswer, Author, BotInfo, ControlEvent, ControlHost, Message, MessageKind, RoutineHost, RoutineInfo, SettingsHost, SettingsInfo, Store, ToolKind } from "./domain.ts";
 import { createMemoryWriter } from "./memory-writes.ts";
 import { capMode, decide, expandTilde, neverAllowed, refusedSummary, toolKind } from "./permissions.ts";
 import type { Routine } from "./routines.ts";
@@ -82,6 +82,18 @@ const AGENTS_FILE_CAP = 4096;
 export type Workspace = { dir: string; memoryDir: string; stateDir: string; timeZone: string };
 export type { AskAnswer } from "./domain.ts";
 
+const NO_MODEL = "Pick a model in Settings first.";
+
+const NO_EXTRAS: RoutineHost & SettingsHost = {
+  routines: () => [],
+  setRoutine: () => {},
+  runRoutine: () => {},
+  settings: () => ({ workspace: "", model: "", memory: "", stateDir: "", models: [] }),
+  setSetting: () => {
+    throw new Error("Settings are not available here.");
+  },
+};
+
 const FILE_TOOLS = ["read", "write", "edit", "ls", "grep", "find"];
 
 type BotThreadState = {
@@ -137,6 +149,7 @@ export type CoreEvent =
   | { kind: "message"; thread: string; author: string; text: string; message?: Message }
   | { kind: "bots"; thread: ""; bots: BotInfo[] }
   | { kind: "routines"; thread: ""; routines: RoutineInfo[] }
+  | { kind: "settings"; thread: ""; settings: SettingsInfo }
   | { kind: "run_start"; thread: string; bot: string; run: number }
   | {
       kind: "run_end";
@@ -154,7 +167,7 @@ export type CoreEvent =
 
 export type CoreOptions = {
   runtime: ModelRuntime;
-  model: Model<any>;
+  model?: Model<any>;
   bots: Bot[];
   runDir: string;
   mcpServers?: Record<string, McpServerConfig>;
@@ -171,17 +184,17 @@ type PendingReturn = { target: string; from: { threadId: string; botId: string }
 
 export class Core {
   readonly runtime: ModelRuntime;
-  readonly model: Model<any>;
+  model?: Model<any>;
   bots: Map<string, Bot>;
   readonly runDir: string;
   readonly threads = new Map<string, ThreadState>();
   readonly runs: RunMetrics[] = [];
-  readonly mcpServers: Record<string, McpServerConfig>;
+  mcpServers: Record<string, McpServerConfig>;
   readonly mcpExposure: "direct" | "codemode" | "hybrid";
   private readonly listeners = new Set<(event: ControlEvent) => void>();
   private readonly returns: PendingReturn[] = [];
   private readonly asks = new Map<string, { ask: Ask; resolve: (answer: AskAnswer) => void }>();
-  private readonly memoryWriter?: { wrote(file: string): Promise<{ committed: boolean; conflict?: string }> };
+  private memoryWriter?: { wrote(file: string): Promise<{ committed: boolean; conflict?: string }> };
   private lastStored?: Message;
   private sweeper?: NodeJS.Timeout;
   private running = 0;
@@ -235,12 +248,29 @@ export class Core {
     for (const listener of this.listeners) listener({ type: kind, threadId: thread, ...rest, ...stored });
   }
 
-  controlHost(routines: RoutineHost = { routines: () => [], setRoutine: () => {}, runRoutine: () => {} }): ControlHost {
+  setModel(model: Model<any>): void {
+    this.model = model;
+  }
+
+  setWorkspace(workspace: Workspace, mcpServers: Record<string, McpServerConfig>): void {
+    this.opts.workspace = workspace;
+    this.memoryWriter = createMemoryWriter(workspace.memoryDir);
+    this.mcpServers = mcpServers;
+  }
+
+  announceSettings(settings: SettingsInfo): void {
+    this.emit({ kind: "settings", thread: "", settings });
+  }
+
+  controlHost(extras: RoutineHost & SettingsHost = NO_EXTRAS): ControlHost {
     const store = this.opts.store;
     if (!store) throw new Error("the core has no store");
     return {
-      ...routines,
+      ...extras,
       store,
+      requireModel: () => {
+        if (!this.model) throw new Error(NO_MODEL);
+      },
       stop: (threadId) => this.stop(threadId),
       remove: (threadId) => {
         this.drop(threadId);
@@ -689,6 +719,7 @@ export class Core {
       if (!resolved) throw new Error(`bot ${botId}: unknown model "${bot.model}"`);
       model = resolved;
     }
+    if (!model) throw new Error(NO_MODEL);
     const cwd = t.cwd ?? this.runDir;
     const ws = this.opts.workspace;
     const episode = this.opts.store?.thread(t.id) ? this.opts.store.openEpisode(t.id) : undefined;

@@ -95,6 +95,14 @@ class MemoryStore implements Store {
     return [...slots.keys()].sort().at(-1);
   }
 
+  getSetting(): never {
+    throw new Error("unused");
+  }
+
+  setSetting(): never {
+    throw new Error("unused");
+  }
+
   close(): void {}
 }
 
