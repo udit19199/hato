@@ -12,6 +12,11 @@ serde_json = "1"
 
 [workspace]
 
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1
+
 [patch.crates-io]
 winit = { git = "https://github.com/anomalyco/rune", rev = "c48ab3926e9bd93f8ed19b64aca6011b57124dd2" }
 sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "c48ab3926e9bd93f8ed19b64aca6011b57124dd2" }
