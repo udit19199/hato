@@ -215,6 +215,19 @@ fn asks_arrive_once_and_leave_when_answered_or_the_run_ends() {
 }
 
 #[test]
+fn a_settings_event_replaces_the_settings_and_names_the_model() {
+    let mut m = base();
+    assert_eq!(m.model_name(), Some("Claude Haiku 4.5"));
+    assert!(!m.needs_model());
+    m.apply(Event::Settings { settings: snapshot::sample_settings("") });
+    assert!(m.needs_model());
+    assert_eq!(m.model_name(), None);
+    m.apply(Event::Settings { settings: snapshot::sample_settings("openai/gpt-5-mini") });
+    assert_eq!(m.model_name(), Some("GPT-5 mini"));
+    assert!(!Model::default().needs_model());
+}
+
+#[test]
 fn a_bots_event_replaces_the_bot_list() {
     let mut m = base();
     m.apply(Event::Bots { bots: vec![Bot { id: "atlas".into(), description: "Maps.".into() }] });

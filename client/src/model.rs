@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::protocol::{Ask, Author, Bot, Event, Message, Routine, Snapshot, Thread};
+use crate::protocol::{Ask, Author, Bot, Event, Message, Routine, Settings, Snapshot, Thread};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToolUse {
@@ -33,7 +33,7 @@ fn run_thread(event: &Event) -> Option<&str> {
         | Event::RunEnd { thread_id, .. }
         | Event::Idle { thread_id }
         | Event::Ask { thread_id, .. } => Some(thread_id),
-        Event::Thread { .. } | Event::Message { .. } | Event::Bots { .. } | Event::Routines { .. } => None,
+        Event::Thread { .. } | Event::Message { .. } | Event::Bots { .. } | Event::Routines { .. } | Event::Settings { .. } => None,
     }
 }
 
@@ -46,6 +46,7 @@ pub struct Model {
     pub messages: HashMap<String, Vec<Message>>,
     pub runs: Vec<Run>,
     pub errors: Vec<RunError>,
+    pub settings: Option<Settings>,
 }
 
 impl Model {
@@ -66,6 +67,15 @@ impl Model {
         let threads = &self.threads;
         self.messages.retain(|id, _| threads.iter().any(|t| &t.id == id));
         self.errors.retain(|e| threads.iter().any(|t| t.id == e.thread_id));
+    }
+
+    pub fn needs_model(&self) -> bool {
+        self.settings.as_ref().is_some_and(|s| s.model.is_empty())
+    }
+
+    pub fn model_name(&self) -> Option<&str> {
+        let settings = self.settings.as_ref()?;
+        settings.models.iter().find(|m| m.id == settings.model).map(|m| m.name.as_str())
     }
 
     pub fn thread(&self, id: &str) -> Option<&Thread> {
@@ -225,6 +235,7 @@ impl Model {
             }
             Event::Bots { bots } => self.bots = bots,
             Event::Routines { routines } => self.routines = routines,
+            Event::Settings { settings } => self.settings = Some(settings),
         }
     }
 }

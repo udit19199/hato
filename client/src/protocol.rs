@@ -94,6 +94,30 @@ pub struct Snapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelChoice {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    pub workspace: String,
+    pub model: String,
+    pub memory: String,
+    pub state_dir: String,
+    pub models: Vec<ModelChoice>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingKey {
+    Workspace,
+    Model,
+    Memory,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Created {
     pub thread: Thread,
     pub message: Message,
@@ -152,6 +176,8 @@ pub enum Command {
     Routine { routine_id: String, enabled: bool },
     #[serde(rename_all = "camelCase")]
     RoutineRun { routine_id: String },
+    Settings,
+    Set { key: SettingKey, value: String },
     Events,
 }
 
@@ -218,6 +244,7 @@ pub enum Event {
     },
     Bots { bots: Vec<Bot> },
     Routines { routines: Vec<Routine> },
+    Settings { settings: Settings },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

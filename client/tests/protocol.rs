@@ -1,4 +1,4 @@
-use hato::protocol::{Author, Command, Decision, Event, EventLine, Message, Request, Response, Snapshot};
+use hato::protocol::{Author, Command, Decision, Event, EventLine, Message, Request, Response, SettingKey, Settings, Snapshot};
 use serde_json::{Value, json};
 
 fn round_trip<T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug>(value: &T) {
@@ -66,6 +66,18 @@ fn fields_the_ui_never_reads_cannot_fail_a_snapshot() {
     assert_eq!(snapshot.asks[0].input, Value::Null);
     let message = json!({"id": 1, "threadId": "t1", "seq": 3, "episodeId": null, "author": {"kind": "user"}, "kind": "chat", "text": "Hi", "createdAt": "x"});
     assert!(serde_json::from_value::<Message>(message).is_ok());
+}
+
+#[test]
+fn settings_requests_replies_and_events_use_the_core_shape() {
+    let set = Request { id: 11, command: Command::Set { key: SettingKey::Workspace, value: "~/Hato".into() } };
+    assert_eq!(serde_json::to_value(&set).ok(), Some(json!({"id": 11, "cmd": "set", "key": "workspace", "value": "~/Hato"})));
+    assert_eq!(serde_json::to_value(Request { id: 12, command: Command::Settings }).ok(), Some(json!({"id": 12, "cmd": "settings"})));
+    let wire = json!({"workspace": "/w", "model": "", "memory": "", "stateDir": "/s", "models": [{"id": "faux/m", "name": "m", "extra": 1}]});
+    let settings: Settings = serde_json::from_value(wire.clone()).expect("parses");
+    assert_eq!((settings.state_dir.as_str(), settings.models.len()), ("/s", 1));
+    let line: EventLine = serde_json::from_value(json!({"event": {"type": "settings", "threadId": "", "settings": wire}})).expect("parses");
+    assert_eq!(line.event, Event::Settings { settings });
 }
 
 #[test]
