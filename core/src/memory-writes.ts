@@ -4,14 +4,8 @@ import { resolve } from "node:path";
 
 type WriteResult = { committed: boolean; conflict?: string };
 
-type GitResult = { ok: boolean; stdout: string };
-
-function git(cwd: string, args: string[]): Promise<GitResult> {
-  return new Promise((done) => {
-    execFile("git", ["-C", cwd, ...args], (error, stdout) => {
-      done({ ok: error === null, stdout });
-    });
-  });
+function git(cwd: string, args: string[]): Promise<{ ok: boolean; stdout: string }> {
+  return new Promise((done) => execFile("git", ["-C", cwd, ...args], (error, stdout) => done({ ok: error === null, stdout })));
 }
 
 async function writeOnce(memoryDir: string, file: string): Promise<WriteResult> {
@@ -22,28 +16,19 @@ async function writeOnce(memoryDir: string, file: string): Promise<WriteResult> 
   const target = resolve(memoryDir, file);
 
   await git(repo, ["add", "--", target]);
-  const staged = await git(repo, ["diff", "--cached", "--name-only", "--", target]);
-  const rel = staged.stdout.trim();
+  const rel = (await git(repo, ["diff", "--cached", "--name-only", "--", target])).stdout.trim();
   if (rel === "") return { committed: false };
-  const commit = await git(repo, ["commit", "-m", `memory: ${rel}`, "--", target]);
-  if (!commit.ok) return { committed: false };
+  if (!(await git(repo, ["commit", "-m", `memory: ${rel}`, "--", target])).ok) return { committed: false };
+  if (!(await git(repo, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])).ok) return { committed: true };
 
-  const upstream = await git(repo, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]);
-  if (!upstream.ok) return { committed: true };
-
-  const pull = await git(repo, ["pull", "--rebase"]);
-  if (!pull.ok) {
-    const unmerged = await git(repo, ["diff", "--name-only", "--diff-filter=U"]);
-    await git(repo, ["rebase", "--abort"]);
-    const files = unmerged.stdout.split("\n").map((f) => f.trim()).filter((f) => f !== "");
-    if (files.length > 0) {
-      return { committed: true, conflict: `Conflict in ${files.join(", ")}: read both versions and write one.` };
-    }
+  if ((await git(repo, ["pull", "--rebase"])).ok) {
+    await git(repo, ["push"]);
     return { committed: true };
   }
-
-  await git(repo, ["push"]);
-  return { committed: true };
+  const unmerged = await git(repo, ["diff", "--name-only", "--diff-filter=U"]);
+  await git(repo, ["rebase", "--abort"]);
+  const files = unmerged.stdout.split("\n").map((f) => f.trim()).filter((f) => f !== "");
+  return files.length > 0 ? { committed: true, conflict: `Conflict in ${files.join(", ")}: read both versions and write one.` } : { committed: true };
 }
 
 export function createMemoryWriter(memoryDir: string): { wrote(file: string): Promise<WriteResult> } {
@@ -51,10 +36,7 @@ export function createMemoryWriter(memoryDir: string): { wrote(file: string): Pr
   return {
     wrote(file: string) {
       const result = queue.then(() => writeOnce(memoryDir, file));
-      queue = result.then(
-        () => undefined,
-        () => undefined,
-      );
+      queue = result.catch(() => undefined);
       return result;
     },
   };

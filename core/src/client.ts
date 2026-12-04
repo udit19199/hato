@@ -6,16 +6,12 @@ import { defaultStateDir } from "./state-dir.ts";
 
 type Reply = { id?: number; ok?: boolean; result?: unknown; error?: string; event?: ControlEvent };
 
-type Pending = { reply: (reply: Reply) => void; fail: (err: Error) => void };
-
 export type Connection = {
   call<T>(body: Record<string, unknown>, onReply?: (result: T) => void): Promise<T>;
   onEvent?: (event: ControlEvent) => void;
   closed: Promise<Error>;
   close(): void;
 };
-
-const CLOSED = "Hato's core closed the connection.";
 
 export function defaultSocketPath(): string {
   return process.env.HATO_SOCKET ?? join(defaultStateDir(), "control.sock");
@@ -29,12 +25,12 @@ export async function connectCore(socketPath: string): Promise<Connection> {
   });
   socket.on("error", () => {});
 
-  const pending = new Map<number, Pending>();
+  const pending = new Map<number, { reply: (reply: Reply) => void; fail: (err: Error) => void }>();
   let nextId = 1;
   let closedError: Error | undefined;
   const closed = new Promise<Error>((resolve) =>
     socket.once("close", () => {
-      closedError = new Error(CLOSED);
+      closedError = new Error("Hato's core closed the connection.");
       for (const entry of pending.values()) entry.fail(closedError);
       pending.clear();
       resolve(closedError);
@@ -46,14 +42,12 @@ export async function connectCore(socketPath: string): Promise<Connection> {
       const id = nextId++;
       socket.write(`${JSON.stringify({ id, ...body })}\n`);
       return new Promise<T>((resolve, reject) => {
-        pending.set(id, {
-          reply: (reply) => {
-            if (!reply.ok) return reject(new Error(reply.error ?? "Request failed."));
-            onReply?.(reply.result as T);
-            resolve(reply.result as T);
-          },
-          fail: reject,
-        });
+        const reply = (answer: Reply) => {
+          if (!answer.ok) return reject(new Error(answer.error ?? "Request failed."));
+          onReply?.(answer.result as T);
+          resolve(answer.result as T);
+        };
+        pending.set(id, { reply, fail: reject });
       });
     },
     closed,
@@ -77,8 +71,7 @@ export async function connectCore(socketPath: string): Promise<Connection> {
   return connection;
 }
 
-type Sent = Message & { started?: boolean };
-type Created = { thread: Thread; message: Message; started?: boolean };
+type Sent = (Message & { started?: boolean }) | { thread: Thread; message: Message; started?: boolean };
 
 export async function sendAndWait(
   connection: Connection,
@@ -101,12 +94,11 @@ export async function sendAndWait(
   };
   await connection.call({ cmd: "events" });
 
-  const sent = await connection.call<Sent | Created>(body, (result) => {
-    const message = "message" in result ? result.message : result;
-    threadId = message.threadId;
+  const messageOf = (sent: Sent) => ("message" in sent ? sent.message : sent);
+  const sent = await connection.call<Sent>(body, (result) => {
+    threadId = messageOf(result).threadId;
     finished = result.started === false;
   });
-  const message = "message" in sent ? sent.message : sent;
 
   let timer: NodeJS.Timeout | undefined;
   try {
@@ -121,5 +113,5 @@ export async function sendAndWait(
     clearTimeout(timer);
   }
   const page = await connection.call<Message[]>({ cmd: "read", threadId, limit: 30 });
-  return { threadId, messages: page.filter((item) => item.seq > message.seq) };
+  return { threadId, messages: page.filter((item) => item.seq > messageOf(sent).seq) };
 }
