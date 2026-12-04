@@ -1,108 +1,72 @@
 # Context: what a bot sees
 
-The rule (decision D6, memory and ledger part replaced by D17): **a bot's threads never share a context window.** Continuity comes from the memory repo, the state file and recall, never from copying transcripts between threads.
+The rule (D6, with D17's memory): **a bot's threads never share a context window.** Continuity comes from the memory repo, the state file and the recall tools.
 
-## 1. The problem, with an example
+## 1. The layers
 
-Mail is in three threads: the Desk (a group with Calendar), a direct chat about a job offer, and an iMessage channel.
+| Layer | Holds | Cap | In every run? |
+|---|---|---|---|
+| Identity | The workspace `AGENTS.md`, the bot file body, skill names and descriptions | 4,096 bytes, 8,192 bytes | Yes, stable |
+| Memory | The memory repo's `MEMORY.md` | 4,096 bytes | Yes |
+| State | `.agents/state/<bot>.md`, the bot's open work across its threads | 2,048 bytes | Yes |
+| Thread | One line: kind, title, members, audience, date and time | — | Yes |
+| Carry-over | The previous episode's summary, first run of an episode only | 600 characters | No |
+| Recall | Other threads' messages | 10 hits or 30 messages, 4,000 characters | Only on a tool call |
 
-- If all three fed one session (the way some bots work), the Desk sweep would carry the offer negotiation in its context. Every turn costs more, compaction throws away the wrong things, and text from one chat can leak into another.
-- If the three were fully separate, Mail in the Desk would not know it promised Priya a reply in the iMessage chat an hour ago.
+The memory, state, thread and carry-over blocks together are capped at 12,000 bytes. Over the cap, `MEMORY.md` is cut first and the bot is told to grep the repo for the rest.
 
-Hato keeps the sessions separate and passes only what matters across.
+The rest of the memory repo is read on demand with the ordinary file tools. Only `MEMORY.md` is in every run.
 
-## 2. The layers
+## 2. Assembly
 
-| Layer | Holds | Size cap | In every run? | Store |
-|---|---|---|---|---|
-| **Identity** | Workspace `AGENTS.md`, the bot file body, skill names and descriptions | AGENTS.md 4 KB, bot body 8 KB | Yes, stable | Files |
-| **Memory** | The memory repo's `MEMORY.md`: lasting facts, one per bullet | 4 KB | Yes | Files |
-| **State** | `.agents/state/<bot>.md`: the bot's open work across all its threads | 2 KB | Yes | File |
-| **Thread** | This thread's own history, in its own pi session | pi's compaction | Yes, it is the session | pi JSONL |
-| **Recall** | Other threads' messages | Tool result, 4,000 chars | Only when the bot calls a tool | `messages` + FTS |
-
-The rest of the memory repo is read on demand with the ordinary file tools (`read`, `grep`); only `MEMORY.md` is in every run.
-
-## 3. Assembly order
-
-Stable parts first, so the provider's prompt cache holds across runs and threads:
+The Hato extension's `before_agent_start` handler writes the bot's instructions and the sections:
 
 ```
-[system]  pi base prompt + tool declarations                         (pi)
-[system]  Workspace AGENTS.md                                       (context file)
-[system]  Bot body                                                  (context file)
-[system]  Skills list                                               (pi)
-[system]  <hato_rules> how to use memory and the state file </hato_rules>   (fixed text)
-[section] <memory> MEMORY.md </memory>                              (changes rarely)
-[section] <state> the bot's state file </state>                     (changes often)
-[section] <thread> kind, members, audience, channel, today's date and time </thread>
-[section] <carry_over> summary of the previous episode </carry_over> (first run of an episode only)
-...       this session's messages (pi)
-[user]    the new input
+[system]  pi base prompt + tool declarations
+[system]  customPrompt: bot body, the other bots in this conversation, the hato_rules text, the thread id
+[section] <memory> MEMORY.md </memory>
+[section] <state> the state file </state>
+[section] <thread> kind, title, members, audience, now </thread>
+[section] <carry_over> the previous episode's summary </carry_over>
+...       this session's messages
+[user]    the run's prompt: author: text lines
 ```
 
-- The `<memory>`, `<state>`, `<thread>` and `<carry_over>` blocks are set in the Hato extension's `before_agent_start` handler through `systemPromptOptions.sections`. pi diffs the sections against what the model already has and appends one system message patching only the changed ones, so the earlier prefix stays cached on models that accept mid-conversation system messages (pi `docs/extensions.md` "before_agent_start"; assumption A3).
-- The total of these blocks is capped at 3,000 tokens. Over the cap, MEMORY.md is cut from the end and the bot is told; the rest of the repo is still a `grep` away.
+The sections go through pi's `systemPromptOptions.sections`, so stable parts stay in the provider's prompt cache. The fixed rules text (`hatoRules` in [`core/src/context.ts`](../../core/src/context.ts)) is the same for every bot:
 
-Example of the blocks for Nami's run in a group with Luffy:
+> Search memory in <memory dir> before you ask the user. Save a fact only if it will still be true and useful in a month. Write one fact per one-line bullet and end it with [source: hato:<thread id>; added: YYYY-MM-DD]. Edit the existing bullet instead of adding a second one. Never store secrets. Day-to-day open work goes in the state file at <state file>, not in memory. Remove a state item when it is done.
 
-```
-<memory>
-# Memory
-- Udit works in Jaipur, IST [source: user; added: 2026-10-04]
-- Priya Shah is a recruiter at Acme [source: hato:th_384; added: 2026-11-12]
-- See [[people]] for contacts and [[money]] for accounts
-</memory>
-<state>
-# Open work
-- Reply to Priya with Tue/Wed slots, promised in iMessage 1 h ago
-- HDFC KYC upload due 30 Nov, only Udit can do it
-</state>
-<thread>group "Desk Fri 27 Nov" · members: Nami (lead), Luffy · private · now Fri 27 Nov 09:02 IST</thread>
-```
+## 3. The memory repo
 
-## 4. The memory repo
+Memory is an Agent Memory Repo: a folder of Markdown files with `MEMORY.md` as the entry point. The folder is the workspace's `memory/` by default, or `--memory <dir>`. The core adds nothing to the format: one fact per one-line bullet, `[[links]]` between files, `source` and `added` at the line end. A fact a bot learned in Hato has `source: hato:<thread id>`.
 
-Memory is an Agent Memory Repo (decision D17; the open spec is at https://cognition.com/agent-memory-repo): a folder of Markdown files with `MEMORY.md` as the entry point. Location is a setting (`memory_dir`, default `<workspace>/memory`; Udit's is `~/memory`). The format is exactly the spec:
+Reads and writes use pi's ordinary file tools. There are no `memory_*` tools.
 
-- `MEMORY.md` is the entry point, with an index of `[[links]]` to the other files.
-- One fact per one-line bullet. Metadata at the line end: `[source: ...; added: YYYY-MM-DD]`.
-- `[[path]]` links are written from the repo root without `.md`.
-- One fact in one place.
+**One write at a time.** After a successful `write` or `edit` whose path is inside the memory folder, the core hands the file to one queue ([`core/src/memory-writes.ts`](../../core/src/memory-writes.ts)). The queue runs, in order: `git add`, `git commit -m "memory: <file>"`; if a remote exists, `git pull --rebase` then `git push`. On a rebase conflict it aborts the rebase and posts the conflict back into the bot's thread ("Conflict in <file>: read both versions and write one."). A folder that is not a git repo is left as plain files; nothing fails.
 
-Hato adds no keys or files of its own. `source` for a fact a bot learned in Hato is `hato:<thread id>`.
+## 4. The state file
 
-**Reads and writes** use pi's file tools scoped to the memory folder. There are no `memory_*` tools. The fixed rules text tells bots: search memory before asking the user; save a fact only if it will still be true and useful in a month; edit the existing bullet instead of adding a second one; never store secrets.
-
-**One write at a time.** Writes from all sessions go through one queue in the core, so two bots never write the same file at once. If the folder is a git repo, the core commits after each write with message `memory: <file>` and, if a remote exists, pulls with rebase and pushes. A conflict is given back to the bot that wrote, which reads both versions and writes one (this is the spec's loop: clone, search, update, push).
-
-## 4a. The state file
-
-`.agents/state/<bot>.md` is the bot's open work across all its threads: plain Markdown the bot edits with the ordinary file tools, open items as one-line bullets. The bot removes an item when it is done. The rules text says: day-to-day state goes here, not in memory.
-
-## 4b. Dreaming
-
-Dreaming is a routine shipped with Hato (off until the user turns it on, like every routine), default nightly, run by one bot the user picks. It does the two jobs from the spec: add memory from patterns across recent threads, and clean memory (merge duplicates, remove outdated entries, check sources to settle conflicts). It reads recent threads through the recall tools. In `supervised` mode it posts the proposed edits and waits; otherwise it applies them and posts a summary. The procedure is a skill (`dream`), not core code.
+`.agents/state/<bot>.md` is the bot's open work: plain Markdown, one-line bullets, edited with the ordinary file tools. It is read into the state section of every private run. It is not committed to git; only the memory repo is.
 
 ## 5. Recall
 
 | Tool | Returns |
 |---|---|
-| `search_threads({ query, limit? })` | Up to 10 hits: thread title, date, author, a 200-character snippet, message id |
+| `search_threads({ query, limit? })` | Up to 10 hits: message id, thread id and title, date, author, a 200-character snippet |
 | `read_thread({ threadId, aroundMessageId?, limit? })` | Up to 30 messages around a point, 4,000 characters in total |
 
-Both search only threads the bot is or was a member of, and obey the audience rule (§6). They read the transcript, not other sessions' model context.
+Both work only on threads the bot is a member of. In a shared thread they return only shared threads.
 
-## 6. Audience rule
+## 6. Audience
 
-- Every thread has an audience: `private` (only the owner and bots read it) or `shared` (other people are in it: an iMessage group with friends).
-- **In a `shared` thread the memory and state sections are not loaded, file tools cannot read the memory folder or the state files, and recall returns only shared threads.**
-- The core applies this when it builds the blocks, scopes the file tools and answers recall tools. The model is never trusted to filter.
+- Every thread is `private` or `shared`. Nothing in the first version creates a shared thread; the rules below hold anyway.
+- **In a `shared` thread:** the memory and state sections are not built, file tools cannot read the memory folder or the state files, `bash` is refused outright, and recall returns only shared threads.
+- The core applies these in code, when it builds the sections, gates the calls and answers the tools. The model is never trusted to filter.
 
-## 7. Episodes and carry-over
+## 7. Carry-over
 
-When an episode closes (runtime.md §4), the core writes a carry-over: at most 600 characters, made by a small model call over the episode's transcript with the instruction "What would this bot need to continue, if this chat picked up tomorrow? Facts and open threads only." If the model call fails, the carry-over is the last three messages, cut.
+Only routine threads have carry-over today. When a routine run ends, the thread's episode closes and a new one opens with the last 3 messages as the carry-over, cut to 600 characters (runtime.md §4). The first run of the new episode sees it; later runs have it in their session history.
 
-The next episode's first run gets it in `<carry_over>`. Later runs in the episode do not; by then it is in the session's history.
+## 8. Dreaming
 
-Desktop threads rarely close episodes, so the carry-over matters mostly for iMessage and routines.
+Not shipped. The plan is a routine the user writes that reads recent threads with the recall tools and edits memory (build-plan.md).

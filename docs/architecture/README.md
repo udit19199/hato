@@ -1,49 +1,50 @@
 # Hato architecture
 
-Status: design, partly built. Written 27 Nov 2026, revised 29 Nov 2026 (D16-D20). `types/` and `schema.sql` have not been updated for D16-D18 yet; for those topics the prose wins until they are. Code on `main` still follows [current-state.md](current-state.md).
+Status: built. Rewritten 4 Dec 2026 from the code in `core/`, `client/` and `hato/`. The code is the source of truth. `AGENTS.md` at the repo root holds the decisions; this folder explains the system as it is.
 
-Hato is a local Mac app where named bots do work for one person. Each user runs their own copy. There is no Hato server and no Hato account.
+Hato is an app for custom bots. One Node core runs every bot in one process. Clients talk to it over a local Unix socket. Each user runs their own copy. There is no Hato server and no Hato account.
 
 ## How to read this
 
-Read in order. Each file owns one concern; other files link to it instead of repeating it.
+Each file owns one concern. Files link to each other instead of repeating.
 
 | # | File | Owns |
 |---|---|---|
-| 0 | [current-state.md](current-state.md) | How `main` works today, with measured costs |
-| 1 | [requirements.md](requirements.md) | Goals, non-goals, constraints, quality targets |
-| 2 | [system.md](system.md) | Processes, components, who owns what, lifecycle |
-| 3 | [domain.md](domain.md) | Entities, relationships, state machines, invariants |
-| 4 | [types/](types/) | The TypeScript types: `domain.ts`, `protocol.ts`, `bot-file.ts`. They are the spec; prose that disagrees with them is the bug |
-| 5 | [storage.md](storage.md) + [schema.sql](schema.sql) | SQLite schema, files on disk, retention, migrations |
-| 6 | [protocol.md](protocol.md) | Core ↔ shell wire protocol |
-| 7 | [runtime.md](runtime.md) | Message routing, runs, sessions, hand-offs, concurrency, pi SDK use |
-| 8 | [context.md](context.md) | What a bot sees: identity, memory repo, state file, thread, recall |
-| 9 | [permissions.md](permissions.md) | Access modes, tool kinds, asking |
-| 7a | [control.md](control.md) | How bots and outside agents control the app |
-| 10 | [connectors.md](connectors.md) | Google sign-in, Gmail, calendar, MCP, models, secrets |
-| 11 | [channels.md](channels.md) | Desktop and iMessage, episode rules |
-| 12 | [routines.md](routines.md) | Schedules, triggers, missed runs, unattended rules |
-| 13 | [bot-files.md](bot-files.md) | `.agents/` folder layout and bot file format |
-| 14 | [security.md](security.md) | Threat model, trust boundaries, injection |
-| 15 | [operations.md](operations.md) | Failure handling, recovery, logs, testing, performance budgets |
-| 16 | [build-plan.md](build-plan.md) | Migration from today's app and the PR order |
+| 1 | [requirements.md](requirements.md) | Goals, non-goals, constraints, measured numbers |
+| 2 | [system.md](system.md) | Processes, components, paths, the SwiftUI app's stdio ops |
+| 3 | [protocol.md](protocol.md) | The control socket protocol: commands, events, types |
+| 4 | [runtime.md](runtime.md) | Routing, runs, sessions, hand-offs, limits, pi SDK use |
+| 5 | [context.md](context.md) | What a bot sees: identity, memory repo, state file, recall |
+| 6 | [permissions.md](permissions.md) | Access modes, tool kinds, asking, never-allowed calls |
+| 7 | [control.md](control.md) | How bots and outside agents control the app |
+| 8 | [routines.md](routines.md) | Routine files, schedules, missed runs, unattended rules |
+| 9 | [bot-files.md](bot-files.md) | The `.agents/` folder and the bot file format |
+| 10 | [storage.md](storage.md) | The SQLite store and the files on disk |
+| 11 | [security.md](security.md) | Trust boundaries, never-list, secrets |
+| 12 | [operations.md](operations.md) | Crash handling, logs, how a change is proved |
+| 13 | [build-plan.md](build-plan.md) | What is built, what is next |
+
+## Not built
+
+[channels.md](channels.md), [connectors.md](connectors.md), [domain.md](domain.md), [current-state.md](current-state.md), [schema.sql](schema.sql) and [types/](types/) describe designs that were never built or were replaced. Each is marked at the top. Keep them for history.
 
 ## Words used everywhere
 
 | Word | Meaning |
 |---|---|
-| **Core** | The Node process `hato-core`. It runs pi through the SDK and owns all logic and storage. |
-| **Shell** | `Hato.app`, the SwiftUI app. It draws the UI and provides Mac services (Keychain, EventKit, Messages). |
+| **Core** | The Node process started with `node core/src/server.ts`. It runs every bot on the pi SDK, owns the SQLite store and serves the control socket. |
+| **Client** | Any program talking to the core over the socket: the Rune client, the `hato` command, an outside agent. |
+| **SwiftUI app** | The earlier Mac client in `hato/`. It starts the core as its child and talks over stdio. The Rune client replaces it. |
 | **Bot** | A named agent defined by one file, `.agents/bots/<bot>.md`. |
-| **Thread** | One conversation: direct (one bot), group (several bots), routine, or channel. |
-| **Session** | One pi `AgentSession`: the model context of one bot in one episode of one thread. |
-| **Episode** | One stretch of a thread that shares one session. Desktop threads usually have one; iMessage and routine threads roll to a new episode after a gap. |
-| **Run** | One bot working on one input until pi settles. |
-| **Action** | A tool call with an effect outside the model. |
+| **Thread** | One conversation: `direct` (one bot), `group` (several), `routine` or `task`. |
+| **Session** | One pi `AgentSession`: the model context of one bot in one thread. |
+| **Episode** | A stretch of a thread with its own sessions. Only routine threads roll episodes today. |
+| **Run** | One bot working on one input until the session settles. |
+| **Ask** | A tool call waiting for the user's answer. |
 | **Mode** | How much a thread's bots may do without asking: `supervised`, `auto`, `full`. |
 | **Memory repo** | The folder of Markdown memory files, entry point `MEMORY.md`. |
 | **State file** | `.agents/state/<bot>.md`, a bot's open work. |
+| **Routine** | A prompt that runs on a schedule, from `.agents/hato/routines/<id>.md`. |
 
 ## Decisions
 
@@ -51,28 +52,28 @@ Each line is settled. A change needs a new line, not an edit.
 
 | # | Date | Decision | Why | Where |
 |---|---|---|---|---|
-| D1 | 2026-11-05 | pi is the agent harness | Its compaction, sessions, retries and MCP are better than a home-made one | runtime.md |
-| D2 | 2026-11-27 | One core process embeds pi through the SDK, one `AgentSession` per thread × bot × episode | 116 MB per pi process today vs about 2 MB per SDK session (measured, pi 1.6.1) | system.md |
-| D3 | 2026-11-27 | Mac only, for everything | One user, one platform; no portability layers | requirements.md |
-| D4 | 2026-11-27 | Local only: no Hato server, no Hato account | Each user is their own instance; nothing for us to run or pay for | requirements.md |
-| D5 | 2026-11-27 | The shell is the parent of the core and talks to it over stdio | The app stays running as a menu bar app; macOS permissions belong to one app bundle | system.md |
-| D6 | 2026-11-27 | A bot's threads never share a context window. Continuity comes from memory, the ledger and recall tools (memory and ledger part replaced by D17) | No context pollution, yet continuity across threads and channels | context.md |
-| D7 | 2026-11-27 | SQLite is the store for everything Hato owns (memory and open work moved to files by D17). pi's JSONL is the store for model context only | One writer, transactions, FTS; pi keeps its own compaction format | storage.md |
-| D8 | 2026-11-27 | Reads, Hato-only changes and reversible changes to the user's own data run without asking. Anything other people see, and anything permanent, asks first (replaced by D16) | Users want no approval friction; a send cannot be taken back | permissions.md |
-| D9 | 2026-11-27 | Asking never blocks the bot: an outward action becomes a proposal and the tool returns at once (replaced by D16) | One sweep can leave five proposals without waiting between them | permissions.md |
-| D10 | 2026-11-27 | v1 mail is the owner's Gmail over IMAP/SMTP with an app password. No OAuth client; Gmail API sign-in is later | Works today; the maintainer runs and owns nothing | connectors.md |
-| D11 | 2026-11-27 | Bots, skills and routines are open-standard files under one workspace folder; state is in Application Support | Users and other tools can read and edit them; git works | bot-files.md |
-| D12 | 2026-11-27 | Types are defined once in TypeBox in the core; JSON Schema is generated from them; Swift `Codable` types are generated from the schema | One source for wire types, checked at the trust boundary | protocol.md |
-| D13 | 2026-11-27 | dusk.bot code is read, never copied (PolyForm Noncommercial) | License | — |
-
-| D14 | 2026-11-28 | v1 has no MCP servers. Notion and other tools come later through sluice (Udit's code-mode gateway), started once by the core and shared by all bots | Hato must work soon; mail and calendar need no MCP | connectors.md §5 |
-| D15 | 2026-11-28 | Former open questions take their defaults: iMessage uses the owner's self-chat, a new episode starts after a 2-hour gap, Node 24 is bundled in the app | Design frozen so building can start | channels.md, system.md |
-| D16 | 2026-11-29 | Whether a bot asks before acting is a mode per thread (`supervised`, `auto`, `full`), as T3 Code's Access setting. Default `full`. No proposals, holds or undo | Asking is a user preference, not a feature | permissions.md |
-| D17 | 2026-11-29 | Memory is an Agent Memory Repo: a folder of Markdown files with `MEMORY.md` as entry point. Each bot's open work is `.agents/state/<bot>.md`. Neither lives in SQLite. Dreaming is a routine | Open formats any agent tool can read and write; Udit already keeps `~/memory` this way | context.md |
-| D18 | 2026-11-29 | Bots can control the app from a chat (read, message and start threads, change members, write routines), and the same commands are open to outside agents over a local socket | Benchmark: T3 Code | control.md |
-| D19 | 2026-11-29 | Build order: load real bot files, app control, memory, routines, then mail and calendar on the core, access modes, iMessage, packaging | What proves the design soonest first | build-plan.md |
-| D20 | 2026-11-29 | Testing is real bots doing real work in the app, driven through the control commands. Scripted checks only where a real run cannot reach the case (crash, restart) | Scripted faux-model runs proved little in practice | operations.md |
-
-## Open questions
-
-None. A4 and A5 (requirements.md §6) are checked when the iMessage step is built.
+| D1 | 2026-11-05 | pi is the agent harness (comparison basis replaced by D21) | Its compaction, sessions, retries and MCP are better than a home-made one | runtime.md |
+| D2 | 2026-11-27 | One core process embeds pi through the SDK, one `AgentSession` per thread × bot | 116 MB per pi process in the old app vs about 2 MB per SDK session (measured, pi 1.6.1) | system.md |
+| D3 | 2026-11-27 | Mac only (replaced by D23) | One user, one platform | requirements.md |
+| D4 | 2026-11-27 | Local only: no Hato server, no Hato account | Each user is their own instance | requirements.md |
+| D5 | 2026-11-27 | The shell is the parent of the core and talks over stdio (as the only transport, replaced by D22; stdio remains for the SwiftUI app) | The app owns the macOS permissions | system.md |
+| D6 | 2026-11-27 | A bot's threads never share a context window (memory and ledger part replaced by D17) | No context pollution, yet continuity | context.md |
+| D7 | 2026-11-27 | SQLite is the store for everything Hato owns (memory and open work moved to files by D17) | One writer, transactions, FTS | storage.md |
+| D8 | 2026-11-27 | Reversible changes run without asking (replaced by D16) | No approval friction | permissions.md |
+| D9 | 2026-11-27 | Asking never blocks: outward actions become proposals (replaced by D16) | One sweep leaves five proposals | permissions.md |
+| D10 | 2026-11-27 | v1 mail is Gmail over IMAP with an app password (dropped from v1 by D25) | Works without a backend | connectors.md |
+| D11 | 2026-11-27 | Bots, skills and routines are open-standard files under one workspace folder | Users and other tools can read and edit them | bot-files.md |
+| D12 | 2026-11-27 | Types defined once in TypeBox, JSON Schema and Swift generated from them (not built; the Rust client mirrors the types by hand in `client/src/protocol.rs`) | One source for wire types | protocol.md |
+| D13 | 2026-11-28 | dusk.bot code is read, never copied (PolyForm Noncommercial) | License | — |
+| D14 | 2026-11-28 | v1 has no MCP servers (superseded: MCP servers load from `.agents/mcp.json` through pi's MCP extension; see runtime.md §5) | Hato must work soon | runtime.md |
+| D15 | 2026-11-28 | iMessage uses the owner's self-chat, a new episode after a 2-hour gap, Node bundled in the app (iMessage part dropped by D25; bundled Node is still planned, build-plan.md) | Design frozen so building could start | build-plan.md |
+| D16 | 2026-11-29 | Asking is a mode per thread (`supervised`, `auto`, `full`), as T3 Code's Access setting. Default `full`. No proposals, holds or undo | Asking is a user preference, not a feature | permissions.md |
+| D17 | 2026-11-29 | Memory is an Agent Memory Repo; each bot's open work is `.agents/state/<bot>.md`. Neither lives in SQLite | Open formats any agent tool can read | context.md |
+| D18 | 2026-11-29 | Bots control the app from a chat, and the same commands are open to outside agents over a local socket | Benchmark: T3 Code | control.md |
+| D19 | 2026-11-29 | Build order: bot files, app control, memory, routines, then mail, modes, iMessage, packaging (superseded by the built state; see build-plan.md) | Prove the design soonest first | build-plan.md |
+| D20 | 2026-11-29 | Testing is real bots doing real work, driven through the control commands | Scripted faux runs proved little | operations.md |
+| D21 | 2026-12-04 | pi is locked as the core's harness. Measured with the same bots on Haiku through Relay: the pi core used 194 MB and sent 5.5k tokens a turn, 99% read from cache; OpenCode's SDK 2.4.4 used 524 MB and sent 14.3k (replaces D1's comparison) | Same bots, a quarter of the memory and the tokens; the hand-off, memory and prompt code was Hato's own on both | system.md, requirements.md |
+| D22 | 2026-12-04 | The server and its clients talk over a local Unix socket. The core starts alone (standalone) or under the SwiftUI app over stdio (replaces D5 as the transport story) | One core, any client, no parent required | protocol.md |
+| D23 | 2026-12-04 | Rune is the UI: one Rust client for Mac and Linux; `client/` pins one commit of Rune (replaces D3) | One client codebase, pre-release Rune pinned | system.md |
+| D24 | 2026-12-04 | Code mode is on for every bot: 194 MB with it against 174 MB without (replaces the opt-in rule in requirements.md §7) | Scripts through code mode cost 20 MB and buy scriptable tool use | runtime.md |
+| D25 | 2026-12-04 | The first version is the app, the bots and the agent loop. Mail, calendar and iMessage are out (replaces D10, the iMessage part of D15, and build-plan steps 5 and 7) | Ship the loop first | requirements.md, build-plan.md |

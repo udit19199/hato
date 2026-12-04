@@ -1,79 +1,130 @@
-# Core ↔ shell protocol
+# Control socket protocol
 
-Types: [types/protocol.ts](types/protocol.ts). Version 1.
+The core serves one local Unix socket. Every client uses it: the Rune client, the `hato` command and outside agents. The code is [`core/src/socket.ts`](../../core/src/socket.ts); the types are [`core/src/domain.ts`](../../core/src/domain.ts); the Rust mirror is [`client/src/protocol.rs`](../../client/src/protocol.rs).
 
 ## 1. Transport
 
-- The shell starts the core and talks to it over the core's **stdin and stdout**. One JSON object per line, UTF-8, `\n` only. A line may be long; neither side assumes a maximum.
-- **stderr** is the core's log stream. The shell copies it to `logs/core.log` and never parses it.
-- JSON-RPC 2.0 in both directions. Shell request ids are odd, core request ids are even.
-- No socket, no port. Nothing else on the Mac can talk to the core (security.md §2).
+- One socket file, `<state>/control.sock`. The server sets its umask to `0o177` before listening, so the socket is mode 0600. There is no network port.
+- Lines of JSON, one object per line, both directions.
+- A request is `{"id": <number>, "cmd": "<name>", ...fields}`. The `id` is optional; a reply carries it back.
+- A reply is `{"id": ..., "ok": true, "result": ...}` or `{"id": ..., "ok": false, "error": "<sentence>"}`.
+- An event is `{"event": {...}}`.
+- Errors are plain sentences (`Unknown command "x".`, `No thread "thr_…".`) and are shown to the user as is. Invalid JSON gets `Invalid JSON.` with `id: null`.
 
-Why stdio and not a socket: the shell is always the parent (system.md §1), stdio needs no auth, and a crash closes the pipe, which both sides notice at once.
+## 2. Connecting
 
-## 2. Three kinds of message
+1. Send any command. There is no handshake and no version check.
+2. Send `snapshot` for the whole client state: bots, threads, routines, open asks and running runs.
+3. Send `events` to subscribe. The reply comes first, then every event on that connection.
+4. After a reconnect, send `snapshot` again. Events carry no sequence number, and run numbers restart with the core.
 
-| Kind | Direction | JSON-RPC form | Names |
-|---|---|---|---|
-| Command | shell → core | request, gets a response | `ShellCommands` |
-| Event | core → shell | notification `event` with an `EventEnvelope` | `CoreEvent` |
-| Host request | core → shell | request, gets a response | `HostRequests` |
+## 3. Commands
 
-## 3. Connect and snapshot
+Seventeen commands.
 
-1. The shell's first message is `hello`. Any other command before it gets `-32600`.
-2. If `protocolVersion` differs from the core's, the core answers error `1004` and exits. Shell and core ship in one bundle, so this only happens in development.
-3. The `hello` result is a `Snapshot`: everything the shell needs to draw every screen except message history, which it pages with `thread.history`.
-4. `Snapshot.seq` is the last event number already reflected in it. The first event after it has `seq + 1`.
+| Command | Fields | Result |
+|---|---|---|
+| `bots` | — | `BotInfo[]`: every loaded bot |
+| `snapshot` | — | `{bots, threads, routines, asks, running}` (the five lists below) |
+| `threads` | `query?` (title contains, case-insensitive) | `Thread[]`, newest activity first |
+| `read` | `threadId`, `aroundMessageId?`, `limit?` (max 30) | `Message[]` around a message or the newest ones, at most 4,000 characters |
+| `history` | `threadId`, `beforeSeq?`, `limit?` (default 50) | `Message[]`, oldest to newest |
+| `search` | `query`, `limit?` (max 10) | `SearchHit[]` from full-text search |
+| `send` | `threadId`, `text` | `Message`: the posted user message. Wakes the thread's bots (runtime.md §2) |
+| `create` | `bots` (list), `text`, `title?` | `{thread, message}`. Kind `group` when more than one bot, else `direct`; author `user` |
+| `members` | `threadId`, `add?`, `remove?` | `Thread` with the new member list |
+| `mode` | `threadId`, `mode` (`supervised`/`auto`/`full`) | `Thread` with the new mode |
+| `stop` | `threadId` | `null`. Aborts the thread's running bots and denies its open asks |
+| `delete` | `threadId` | `null`. Disposes the thread's sessions and deletes it from the store |
+| `answer` | `askId`, `decision` (`allow`/`allow_chat`/`deny`), `note?` | `null`. Wakes the waiting tool call (permissions.md §4) |
+| `routines` | — | `RoutineInfo[]` |
+| `routine` | `routineId`, `enabled` | `null`. Unknown id is an error |
+| `routine_run` | `routineId` | `null`. Starts the routine now |
+| `events` | — | Subscribes this connection to the events below |
 
-The shell stores the snapshot in `shell/snapshot.json` and paints from it at the next launch before `hello` returns.
+`send`, `create`, `members`, `mode`, `routine` and `routine_run` act as the user. A bot's own app-control tools go through the same bodies with the bot as author (control.md §1).
 
 ## 4. Events
 
-- Every event has `seq`, increasing by one, starting at 1 in each core process. A gap means a bug: the shell logs it and asks for a fresh snapshot by sending `hello` again.
-- Events are sent after the transaction that caused them commits (invariant 9). So the response to a command can arrive after the events it caused. The shell applies events and ignores the response's copy if it already has a newer one (compare `updatedAt` or the status order).
-- `*.upserted` events carry the whole object. The shell replaces its copy. There are no partial patches except `run.text`.
-- `run.text` carries only new text. The core merges deltas and sends at most one per run every 33 ms. While a run is running, the shell's `RunSummary.textSoFar` plus later deltas is the whole text. `run.ended` points at the final message, whose text wins.
-- `run.tool` is sent when a call starts (`status: running`) and again when it ends.
+Every event has `type` and `threadId`. Nine types, from the `CoreEvent` type and the `emit` function in [`core/src/core.ts`](../../core/src/core.ts).
 
-Order guarantee: events for one thread arrive in the order their transactions committed. There is no order guarantee across threads, and the shell must not need one.
+| `type` | Other fields | Meaning |
+|---|---|---|
+| `run_start` | `bot`, `run` | A bot started a run |
+| `delta` | `bot`, `run`, `text` | New text from the model, one piece at a time |
+| `tool` | `bot`, `run`, `name`, `ms?`, `isError?` | A tool call ended, with its duration and whether it failed |
+| `run_end` | `bot`, `run`, `text?`, `error?`, `turns`, `usage` | The run ended. `usage` is `{input, output, cacheRead, cacheWrite}` |
+| `message` | `author`, `text`, `message?` | A message was appended. `message` is the stored `Message` |
+| `thread` | `thread?` | A thread changed. `thread` is the stored `Thread` |
+| `bots` | `threadId: ""`, `bots` | The bot list changed |
+| `ask` | `bot`, `run`, `id`, `tool`, `input`, `toolKind` | A tool call waits for the user's answer |
+| `idle` | — | Nothing runs or waits in the thread |
 
-## 5. Host requests
+`run` is the index of the run in the core's list for this process. It is not stored and restarts at 0 when the core starts.
 
-The core sends a host request when it needs something only the app bundle can do: Keychain, EventKit, Messages, opening a browser, a notification.
+A client that misses an event recovers by sending `snapshot` again. `delta` text is not stored while streaming; `run_end.text` is the final text, and the stored `message` is the record.
 
-- The shell answers within 30 s or the core treats it as failed. Calendar and Messages calls the user must grant show the macOS prompt the first time; the shell answers after the prompt.
-- If the shell cannot do it now (no permission), it answers `1006` with a readable message. The core maps that into the tool result ("Calendar access is off. Turn it on in System Settings > Privacy > Calendars.") and into `Health`.
-- At start, the core gets every secret it needs with `keychain.get` and keeps it in memory only (connectors.md §6).
+## 5. Types
 
-## 6. Errors
+The shapes below are the JSON on the wire. They are the same shapes the core stores.
 
-- A command that fails its schema check gets `-32602` with the field path in `data.field`.
-- `1002 conflict` means the state moved: approving an action someone else (a hold timer, an expiry) already moved. The shell refreshes that object from the next event.
-- `1003 invalid_state` means the request is never allowed in this state, for example undoing an action whose connector has no inverse.
-- Error `message` text is shown to the user as is. It is one plain sentence.
+### Thread
 
-## 7. Idempotency
+| Field | Type | Notes |
+|---|---|---|
+| `id` | string | `thr_<ulid>` |
+| `kind` | `direct` \| `group` \| `routine` \| `task` | |
+| `title` | string | |
+| `audience` | `private` \| `shared` | |
+| `mode` | `supervised` \| `auto` \| `full` | |
+| `members` | string[] | Bot ids, in order. The first is the lead |
+| `parentThreadId` | string \| null | Set on `task` threads |
+| `routineId` | string \| null | Set on `routine` threads |
+| `lastSeq` | number | Last message sequence in the thread |
+| `lastActivityAt` | ISO 8601 | |
+| `createdAt` | ISO 8601 | |
 
-- `message.send` carries a `clientId` the shell makes. Sending the same `clientId` twice returns the first result. This lets the shell resend after a core restart without doubling a message.
-- `action.approve`, `action.deny` and `action.undo` are compare-and-set on the action's status, so a double press is a `1002`, never a double send.
+### Message
 
-## 8. One source for the types
+| Field | Type | Notes |
+|---|---|---|
+| `id` | string | `msg_<ulid>` |
+| `threadId` | string | |
+| `seq` | number | Starts at 1, gap-free per thread |
+| `episodeId` | string | `ep_<ulid>` |
+| `author` | `{kind: "user"}` \| `{kind: "bot", botId}` \| `{kind: "system"}` | |
+| `kind` | `chat` \| `handoff` \| `handoff_result` \| `routine_prompt` \| `episode_break` | |
+| `text` | string | |
+| `createdAt` | ISO 8601 | |
 
-1. The core defines every type in TypeBox, the schema library pi already uses. `types/*.ts` in this folder is the reviewed copy and must match.
-2. A build step writes JSON Schema for `ShellCommands`, `CoreEvent`, `Snapshot` and `HostRequests` to `core/schema/protocol.json`.
-3. The Swift `Codable` types are generated from that file (quicktype) into `hato/Core/Protocol.generated.swift`. Nobody edits that file by hand.
-4. The core validates every incoming line against the schema. The shell trusts the core's output, because both ship in one bundle; a contract test checks generated Swift decodes recorded core output (operations.md §5).
+### Other shapes
 
-Tagged unions use a `type` or `kind` field and map to Swift enums with associated values.
+| Shape | Fields |
+|---|---|
+| `BotInfo` | `id`, `description` |
+| `RoutineInfo` | `id`, `description`, `enabled` |
+| `Ask` | `id`, `threadId`, `bot`, `tool`, `input` (any JSON), `toolKind` |
+| `Running` | `threadId`, `botId`, `run` |
+| `SearchHit` | `messageId`, `threadId`, `threadTitle`, `author`, `createdAt`, `snippet` (200 characters) |
+| `toolKind` | `read` \| `edit` \| `act` (permissions.md §2) |
 
-## 9. Example
+## 6. Example
 
-```json
-→ {"jsonrpc":"2.0","id":7,"method":"message.send","params":{"threadId":"thr_01JD…","text":"@mail any replies from Priya?","attachments":[],"clientId":"c-41"}}
-← {"jsonrpc":"2.0","method":"event","params":{"seq":120,"at":"2026-11-27T08:01:02.110Z","event":{"type":"message.added","message":{…}}}}
-← {"jsonrpc":"2.0","method":"event","params":{"seq":121,"at":"…","event":{"type":"run.queued","run":{…}}}}
-← {"jsonrpc":"2.0","id":7,"result":{"messageId":"msg_01JD…","runIds":["run_01JD…"]}}
-← {"jsonrpc":"2.0","method":"event","params":{"seq":122,"at":"…","event":{"type":"run.started",…}}}
-← {"jsonrpc":"2.0","method":"event","params":{"seq":123,"at":"…","event":{"type":"run.tool","runId":"run_01JD…","call":{"tool":"mail_search","label":"Searching mail: from Priya, last 7 days","status":"running",…}}}}
 ```
+→ {"id":1,"cmd":"snapshot"}
+← {"id":1,"ok":true,"result":{"bots":[…],"threads":[…],"routines":[],"asks":[],"running":[]}}
+→ {"id":2,"cmd":"events"}
+← {"id":2,"ok":true}
+→ {"id":3,"cmd":"send","threadId":"thr_01JD…","text":"@mail any replies from Priya?"}
+← {"event":{"type":"thread","threadId":"thr_01JD…","thread":{…}}}
+← {"event":{"type":"message","threadId":"thr_01JD…","author":"user","text":"@mail any replies from Priya?","message":{…}}}
+← {"id":3,"ok":true,"result":{"id":"msg_01JD…","seq":12,…}}
+← {"event":{"type":"run_start","threadId":"thr_01JD…","bot":"mail","run":7}}
+← {"event":{"type":"tool","threadId":"thr_01JD…","bot":"mail","run":7,"name":"search_threads","ms":12,"isError":false}}
+← {"event":{"type":"delta","threadId":"thr_01JD…","bot":"mail","run":7,"text":"No replies"}}
+← {"event":{"type":"message","threadId":"thr_01JD…","author":"mail","text":"No replies yet.","message":{…}}}
+← {"event":{"type":"run_end","threadId":"thr_01JD…","bot":"mail","run":7,"text":"No replies yet.","turns":1,"usage":{…}}}
+← {"event":{"type":"idle","threadId":"thr_01JD…"}}
+```
+
+The reply to `send` can arrive before the events its message caused, because the core writes the message first and then runs the bots.

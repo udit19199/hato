@@ -4,115 +4,127 @@ How an input becomes runs, how runs use pi, and how bots work together.
 
 ## 1. Inputs
 
-Every run starts from one of these. The Router turns each into zero or more run requests.
-
 | Input | From | Thread |
 |---|---|---|
-| User message | `message.send` | The given thread |
-| Channel message | iMessage watcher (channels.md) | The bound channel thread |
-| Routine fire | Scheduler (routines.md) | The routine's thread, new episode |
-| Hand-off | `@bot` mention, `send_to_thread` or `create_thread` | Source thread or a new task thread (§6) |
-| Hand-off result | A hand-off's target run ended | The sender's thread |
+| User message | Socket `send`/`create`, stdio `post` | The given thread |
+| Routine fire | The scheduler (routines.md) | The routine's thread, new episode |
+| Hand-off | `@bot` in a bot's reply, `message_bot`, `send_to_thread` or `create_thread` | The same thread, or another one |
+| Hand-off result | A hand-off's target thread went idle | The sender's thread |
 
 ## 2. Who answers
 
-**Direct, task and routine threads:** the member bot or bots. A routine thread with several bots uses the group rules.
+A thread has an ordered member list; the first member is the lead.
 
-**Group and channel threads:**
+1. Mentions are matched against each member's id and its `hato.mentions` names, at word boundaries, case-insensitive.
+2. **User message with mentions:** those members run, in any order.
+3. **User message without mentions:** the lead runs.
+4. **Bot message with mentions:** those members run. These are hand-offs and count against the hop limit (§6).
+5. Nobody is woken by a mention of a bot that is not a member.
 
-1. Find `@name` mentions at word boundaries, matched against every member's `mentionNames` (case-insensitive). `@everyone` means all members.
-2. If there are mentions, those bots answer, in the order mentioned.
-3. If none, the thread's `defaultResponder` decides: `lead` (default), `everyone`, or `last_speaker` (the bot that spoke last; the lead if none has).
-4. A mention of a bot that is not a member gets a system line: "Mira is not in this chat. Add her?" No run.
+Bots that answer the same message run in parallel, each in its own session. Each bot's prompt is every thread message it has not seen yet, written as `author: text` lines. The bot marks those messages as seen when the run starts. A wake that arrives during a run does not start a second run: the bot gets one follow-up run after the current one, with every message posted in the meantime.
 
-Bots that answer the same message run **in parallel**, each in its own session. Their replies get `seq` in the order they finish. Each bot is given every line since its `seen_seq` (§4), so the second bot to answer sees the first one's reply only if it finished first. That is deliberate: no waiting on each other. A bot that needs another bot's answer asks for it with `send_to_thread` (control.md).
+A user message resets the thread's hop count, send depth and run chain.
 
-## 3. Runs and the queue
+## 3. Runs
 
-- A run belongs to one session. A session runs one run at a time (invariant 3). New run requests for a busy session wait in `queued`, in order.
-- **User message to a busy bot:** it is queued as a new run. pi's `followUp` is not used, so every user message is its own run with its own status. The shell shows "Queued" on it.
-- **Stop:** `session.abort()`, run becomes `stopped`. Queued runs for that session stay queued.
-- **Retry:** a new run with the same cause, in the same session.
-- **Budget per run:** 40 tool calls and 15 minutes wall time by default. On either, the core aborts the run with `failed` and the text "Stopped after 40 tool calls" (settings can raise it).
+- A run belongs to one bot in one thread. A bot runs one run at a time. There is no queue of runs per bot: waking a busy bot sets one pending follow-up.
+- **Stop** (`stop`/`delete`) aborts the running bots with `session.abort()` and denies their open asks.
+- **Final text:** the text parts of the last assistant message, plus the refused-calls note (permissions.md §5). It is posted as the bot's message when the run has no error.
+- **Errors:** `run.error` is the thrown error's message, or the assistant message's `errorMessage` when its `stopReason` is `error`, or `model error`.
 
-A run's steps:
+| Limit | Value | On the limit |
+|---|---|---|
+| Tool calls per run | 40 (`RUN_TOOL_LIMIT`) | Aborts: "Stopped after 40 tool calls" |
+| Wall time per run | 15 minutes (`RUN_TIME_LIMIT_MS`) | Aborts: "Stopped after 15 minutes" |
+| Identical call that already failed twice | — | The call is blocked with its earlier error |
+| Turns where every tool call failed | 3 in a row | Aborts: "stopped after 3 turns of only failed tool calls" |
+| Concurrent runs | 8 (`CONCURRENT_RUNS`) | Later runs wait for a slot |
 
-1. Get or create the session (§5). Move the run to `running`.
-2. Build the input: for a group, every message after `seen_seq`, formatted as `[Name]: text` lines, then the new message. Set `seen_seq` to the thread's `last_seq` in the same transaction.
-3. The context builder supplies the per-run blocks (context.md §3) through the Hato extension's `before_agent_start` handler.
-4. `session.prompt(input)`. Map pi events to Hato events (§8).
-5. On `agent_settled`: write the final text to the bot's message (`status: complete`), store usage, move the run to `completed` (or `failed` with the mapped error), and start the next queued run.
+The repeat guard keys on the exact tool name and JSON arguments, per run. It covers nested calls a script makes through code mode.
 
 ## 4. Sessions and episodes
 
-- A session is keyed by (episode, bot). It is created the first time that bot runs in that episode, and never used by any other thread (invariant 1, goal G2).
-- Three threads that mention the same bot are three sessions. They can run at the same time.
-- An episode closes on: the user's "New context" (`thread.newEpisode`), a channel gap or `new` command (channels.md §4), the end of a routine run. Closing writes a carry-over (context.md §7). The next message opens a new episode with new sessions.
-- Compaction is pi's. It happens inside a session and does not close the episode.
+- A session is one bot's `AgentSession` in one thread. Bots in a thread have separate sessions; the same bot in three threads has three sessions.
+- A session's store is a pi JSONL file: `<sessions>/<thread>` for a one-bot thread, `<sessions>/<thread>-<bot>` for a multi-bot thread, and `-e<n>` appended when the thread is in episode n greater than 1. The core opens it with `SessionManager.continueRecent(cwd, dir)`.
+- Compaction is pi's, enabled in the server's `SettingsManager`. It happens inside one session and does not close the episode.
+- Sessions are disposed after 10 minutes idle (`SESSION_IDLE_MS`), or least recently used first when more than 24 are live (`LIVE_SESSIONS`); the check runs every 60 seconds. A disposed session reopens from its JSONL on the next run.
+- A bot whose file changed gets its sessions disposed: at once when idle, after the current run when busy.
+- **Episodes.** A thread gets its first episode on its first message. Only a routine run closes the open episode and opens a new one; the new episode's carry-over is the thread's last 3 messages, cut to 600 characters. There is no other command that starts an episode.
 
 ## 5. pi inside the core
 
-One pi `ModelRuntime` for the whole core, with API keys set from Keychain at start through `setRuntimeApiKey` (pi `examples/sdk/09-api-keys-and-oauth.ts`). Then per session:
+One `ModelRuntime` for the whole core, built from `--models` and `--auth`. A bot's own `model` overrides the core default through `runtime.getModel(provider, id)`; an unknown model is an error for that bot's session.
 
-```ts
-const { session } = await createAgentSession({
-  cwd: bot.workDir,
-  agentDir: statePath + "/agent",
-  modelRuntime,
-  model, thinkingLevel,
-  sessionManager: existing ? SessionManager.open(jsonlPath) : SessionManager.create(bot.workDir, sessionsDir),
-  resourceLoader, // AGENTS.md from the workspace, the bot body as a context file, the bot's skills only
-  excludeTools: deniedBuiltIns(bot.tools), // pi built-ins the bot may not use (files, bash)
-  customTools: hatoTools(bot), // §7
-});
-await session.bindExtensions({ uiContext: hatoUi(runId) });
-```
+Each session is created with:
 
-- **Why `excludeTools`, not `tools`:** a `tools` list restricts the session and hides MCP and codemode tools (pi `examples/sdk/14-codemode-mcp.ts`).
-- **Resource loader per bot:** loads the workspace `AGENTS.md`, the bot file's body, and only the skills the bot lists. It does not walk up from `cwd` (bot work folders sit under the workspace, so the workspace `AGENTS.md` is loaded once, explicitly).
-- **The Hato extension** is one factory, given to every session. It registers the `tool_call` gate (permissions.md §3), the `before_agent_start` context blocks, and the event mapping.
-- **MCP:** pi's MCP extension keeps its connections per extension instance (assumption A2). The core gives every session the same transports through `McpExtensionOptions.createTransport`, so each MCP server runs once. If A2 fails, MCP tools are wrapped as Hato custom tools that call one shared MCP client.
-- **Code mode:** on for every bot: the `codemode` tool is declared next to the other tools (pi mode `on`). Calls a script makes pass the same `tool_call` gate as direct calls.
-- **Live sessions:** disposed after 10 minutes idle, or least recently used first when more than 24 are live. Reopening reads the JSONL (about 10 ms; to measure, assumption A1).
+| Option | Value |
+|---|---|
+| `cwd` | The thread's folder, the workspace by default |
+| `agentDir` | `<runs>/agent` |
+| `model`, `thinkingLevel` | The bot's model or the core default; `hato.thinking`, default `off` |
+| `modelRuntime` | The core's one runtime |
+| `resourceLoader` | The workspace `AGENTS.md` (first 4,096 bytes, the only context file), the bot's skills and the thread's skill paths, no prompt templates |
+| `customTools` | `message_bot` and `save_draft` when the bot lists them, plus the app-control tools when a store exists |
+| `sessionManager` | `continueRecent` on the session folder (§4) |
+| `settingsManager` | Compaction on |
+
+Tool selection depends on the bot file:
+
+- `hato.tools` absent: pi's default built-in tools. The names are `read`, `bash`, `edit`, `write`, `ls`, `grep`, `find` and `powershell`.
+- `hato.tools` a list, no MCP servers: those tools, plus the control tools and `codemode`.
+- `hato.tools` a list, with MCP servers: `excludeTools` removes the built-ins the bot did not list. An empty list would also hide MCP tools, so this path uses the denylist form.
+
+**MCP.** Servers come from `.agents/mcp.json` (`mcpServers` format). A bot's `hato.mcp` maps a server to the tool names it may use; every other tool of that server stays hidden. An unknown server name fails that bot's session. MCP tools the server does not mark `readOnlyHint: true` run one at a time; read-only tools run in parallel. The core sets this on every `turn_start`, because MCP tools register after the session starts. The server log is `<runs>/mcp.log`.
+
+**Code mode.** On for every bot. The core adds pi's code-mode extension in `on` mode and activates the `codemode` tool. A script's tool calls pass the same `tool_call` gate as direct calls.
+
+**The Hato extension** is one factory given to every session. It registers:
+
+- `before_agent_start`: the bot's instructions (plus a list of the other bots and how to mention them), the fixed rules text, and the context sections (context.md §2).
+- `tool_call`: the never-allowed check, the repeat guard, the shared-thread blocks, the mode decision and the ask (permissions.md).
+- `turn_start`: MCP write ordering.
+- `before_provider_request`: records the size of the tool declarations on the session's first request.
 
 ## 6. Hand-offs and messages to other threads
 
-The tools are in control.md; the mechanics here apply to all of them. A hand-off inside a group is an `@bot` mention in the bot's reply; across threads it is `send_to_thread` or `create_thread`.
-
-1. The gate checks: target exists and is `active`; the chain is under 4 hops and the root under 12 runs (invariant 8). Otherwise the hand-off is `blocked` and the tool returns why.
-2. **Target is a member of this thread:** the mention or message runs the target here, in this thread. Everyone in the thread sees it.
-3. **Target is not a member:** `create_thread` opens a `task` thread under this one with the target as its member and runs the target there. Its audience is the source thread's.
-4. The tool returns at once: "Sent to Calendar. Its answer will come back here." The sender's run carries on or ends.
-5. When the target's run ends, its final text is posted back in the source thread and the sender is woken, so it can use the answer. With `wake: false` the result is posted but the sender is not woken.
-
-Hand-off text is marked as coming from a bot, never from the user (security.md §3).
-
-## 7. Hato tools
-
-Always on for every bot, defined in the core, gated like any tool:
-
-| Tool | Kind | What it does |
-|---|---|---|
-| App-control tools (`list_bots`, `list_threads`, `send_to_thread`, `create_thread`, `set_members`, `set_mode`, …) | read or edit | control.md |
-| `notify_user` | edit | Sends a short note to the owner's iMessage self-chat (channels.md §6) |
-| `search_threads`, `read_thread` | read | context.md §5 |
-
-On when the bot's `tools` allow it: mail tools, calendar tools, `messages_send`, and pi's file and shell tools. Their kinds are in permissions.md §2. Each tool returns a short `label` for the UI ("Searching mail: unread in inbox") built by the tool, never by the shell. Memory and the state file are ordinary files, so pi's file tools cover them (context.md §4).
-
-## 8. pi events to Hato events
-
-| pi | Hato |
+| Way | Where the work runs |
 |---|---|
-| `message_update` text delta | `run.text` (merged, 33 ms) |
-| `tool_execution_start` | `tool_calls` row, `run.tool` running |
-| `tool_execution_end` | row updated, `run.tool` ok/error |
-| auto-retry start | `run.status` retrying |
-| compaction start | `run.status` compacting |
-| `agent_settled` | final message, `run.ended` |
-| provider error after retries | `run.ended` failed with `RunError` kind mapped from the HTTP status: 401/403 `provider_auth`, 429 `rate_limited`, connection refused `provider_down`, context too long `context_overflow`, else `model_error` |
+| `@bot` in a bot's reply | The mentioned member, in the same thread |
+| `message_bot` | The named bot, in the same thread, even when it is not a member |
+| `send_to_thread` | Another thread, as the sending bot |
+| `create_thread` | A new `task` thread under the caller, with the given bots |
 
-## 9. Concurrency model
+- **Mention hops:** a thread runs at most 8 hand-off runs from mentions in bot messages (`HOP_LIMIT`). At the limit, a mention wakes nobody.
+- **Send depth:** a chain of `send_to_thread` and `create_thread` calls is at most 4 deep (`SEND_DEPTH_LIMIT`). Deeper is an error: "Hop limit reached (4). Answer with what you have."
+- **Run chain:** one user message causes at most 12 runs in a thread (`CHAIN_RUN_LIMIT`).
+- **Results:** when the target thread goes idle, the core posts its replies after the sent message as a `handoff_result` message in the sender's thread: `Answer from "<title>":` and the replies and failures, one per line. The sender is woken unless the call passed `wake: false`.
+- A bot's message is marked `handoff` when it was sent from another thread.
 
-- The core is one Node event loop. SQLite writes are synchronous and short. Network, model and MCP calls are async.
-- Parallel runs are limited only by the model provider. The core caps concurrent runs at 8; more wait in `queued` with status text "Waiting for a free slot".
-- A slow tool (a mail sync, an MCP call) never holds the writer. Tools write their results in their own short transactions.
+## 7. Tools
+
+| Tool | On when | Kind |
+|---|---|---|
+| `list_bots`, `list_threads`, `read_thread`, `search_threads`, `send_to_thread`, `create_thread`, `set_members`, `set_mode` | A store exists, for every bot | read or edit (control.md §1) |
+| `message_bot`, `save_draft` | The bot's `hato.tools` lists them | `act` |
+| pi built-ins (`read`, `write`, `edit`, `bash`, `ls`, `grep`, `find`) | Per `hato.tools` (§5) | per permissions.md §2 |
+| MCP tools | Listed in `hato.mcp` | `read` when `readOnlyHint`, else `act` |
+| `codemode` | Every session | `read` |
+
+`save_draft` appends one draft to `<runs>/drafts.jsonl` and returns its number; it sends nothing.
+
+## 8. Events
+
+`CoreEvent` in [`core/src/core.ts`](../../core/src/core.ts) is mapped to the socket events in protocol.md §4:
+
+| pi | Core |
+|---|---|
+| `message_update` with a text delta | `delta` |
+| `tool_execution_start`, `tool_execution_end` | The run's tool record, then `tool` |
+| `turn_start`, `turn_end` | Per-turn call and failure counts, usage, the repeat-failure guard |
+| `prompt` resolves | The final text is posted, then `run_end` |
+
+A run that fails before its session starts (unknown model, unknown MCP server) still produces `run_start` and `run_end` with the error.
+
+## 9. Concurrency
+
+One Node event loop. SQLite writes are short and synchronous; model, MCP and subprocess work is async. At most 8 runs at once; the rest wait for a slot. A slow tool never holds the writer.

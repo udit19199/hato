@@ -1,10 +1,10 @@
 # Routines
 
-A routine is a prompt that runs by itself: on a schedule, or when mail arrives. Example: "Weekdays at 08:00, Mail sweeps the inbox and posts a brief."
+A routine is a prompt that runs by itself: on a schedule, or, later, when mail arrives. Example: "Weekdays at 08:00, Mail sweeps the inbox and posts a brief."
 
-## 1. Definition
+## 1. The file
 
-One file per routine: `~/Hato/.agents/hato/routines/<id>.md`. Frontmatter is the setup, the body is the prompt. Format in [types/bot-file.ts](types/bot-file.ts) (`RoutineFile`).
+One file per routine: `.agents/hato/routines/<id>.md`. The frontmatter is the setup; the body is the prompt. The loader is [`core/src/routines.ts`](../../core/src/routines.ts).
 
 ```markdown
 ---
@@ -17,50 +17,58 @@ hato:
   schedule: { cron: "0 8 * * 1-5", tz: "Asia/Kolkata" }
   mode: auto
   catch_up_hours: 3
-  notify: imessage
+  notify: none
 ---
 
-Sweep unread mail from the last 24 hours. Label newsletters, draft replies that need one,
-flag anything only I can handle, and check today's calendar for clashes. End with a 5-line brief.
+Sweep unread mail from the last 24 hours. Label newsletters and draft replies that need one.
+End with a 5-line brief.
 ```
 
-- Routines arrive **off**. The user turns each on in the app; that state lives in the store (`routines.enabled`), not in the file, so a copied routine never starts by itself.
-- One routine has one thread, kind `routine`. Each run is a new episode in it (domain.md §2), so runs do not pile up context, and the carry-over gives each run the gist of the last.
+| Field | Required | Default | Check |
+|---|---|---|---|
+| `name` | yes | — | Must equal the file stem; the stem is the routine id |
+| `description` | yes | — | Non-empty |
+| `hato.version` | yes | — | Must be `1` |
+| `hato.bots` | yes | — | Non-empty list of bot ids |
+| `hato.lead` | no | The first of `hato.bots` | Must be one of `hato.bots` |
+| `hato.schedule` | yes | — | Exactly one of the four kinds below |
+| `hato.mode` | no | `auto` | `supervised`, `auto` or `full` |
+| `hato.catch_up_hours` | no | `6` | A number, 0 or more |
+| `hato.notify` | no | `none` | `none` or `imessage` (nothing sends today; iMessage is out of the first version) |
 
 ## 2. Schedules
 
 | Kind | Frontmatter | Fires |
 |---|---|---|
-| `cron` | `{ cron: "0 8 * * 1-5", tz: "Asia/Kolkata" }` | 5-field cron in that zone; DST handled by the zone |
-| `every` | `{ every_minutes: 60 }` | Every N minutes from when it was turned on; minimum 15 |
-| `at` | `{ at: "2026-12-01T09:00:00+05:30" }` | Once, then turns itself off |
-| `mail` | `{ mail: { query: "from:hdfcbank.com is:unread" } }` | When sync finds new mail matching the Gmail query. At most once per 5 minutes; mail that arrives meanwhile is batched into the next run |
+| `cron` | `{ cron: "0 8 * * 1-5", tz: "Asia/Kolkata" }` | Five fields: minute, hour, day of month, month, day of week. `*`, values, `a-b` ranges, `/step` and comma lists. The zone is required and must be a known time zone |
+| `every` | `{ every_minutes: 60 }` | Every N minutes from when the routine was turned on. Minimum 15 |
+| `at` | `{ at: "2026-12-01T09:00:00+05:30" }` | Once, with a time offset; turns itself off after it fires |
+| `mail` | `{ mail: { query: "from:hdfcbank.com is:unread" } }` | The file parses, but nothing fires it: the core has no mail sync |
 
-## 3. Firing
+## 3. Turning on and off
 
-1. The scheduler keeps one timer for the earliest `next_run_at` across routines, holds, follow-ups and idle checks.
-2. At fire time the core inserts a `routine_runs` row with `(routine_id, scheduled_for)`. That pair is unique, so a slot fires at most once even after a crash.
-3. If the routine's previous run is still running: outcome `skipped_overlap`.
-4. Otherwise it closes the thread's open episode, opens a new one, writes the body as a `routine_prompt` message, and starts runs per the group rules (runtime.md §2) with cause `routine`.
-5. When the runs end, the outcome is `ran` (or `failed`), the episode closes with a carry-over, and `next_run_at` is computed.
-6. With `notify: imessage`, the lead bot's final message is also sent to the iMessage self-chat (channels.md §6).
+- Routines arrive **off**. The user turns each one on from a client (`routine` command) and that state lives in the store (`routines.enabled`), not in the file. A copied routine never starts by itself.
+- The routines folder is watched with a 300 ms debounce. A changed file is reloaded; a broken file is skipped with an `error` event and the other routines keep running.
+- One routine has one thread, kind `routine`, titled with the routine id. Every run gets a new episode, so runs do not pile up context.
 
-## 4. Missed runs
+## 4. Firing
 
-Routines fire only while the app is running and the Mac is awake.
+1. The scheduler keeps one timer for the earliest next fire among the enabled routines.
+2. At fire time it claims the slot with a row in `routine_runs` keyed by `(routine_id, scheduled_for)`. That key is unique, so a slot fires at most once, even after a crash.
+3. If the routine's previous run is still going, the outcome is `skipped_overlap`.
+4. Otherwise it updates the thread's members and mode from the file, closes the open episode, opens a new one with the last 3 messages as carry-over, and posts the body as a `routine_prompt` from the user. The lead and any mentioned bots run.
+5. When the thread is idle the outcome is `ran`, or `failed` if any run reported an error.
 
-- At start and on wake, the core finds slots between `last_run_at` and now.
-- The latest missed slot runs now if it is within `catch_up_hours` (default 6, settings). Older ones are recorded as `missed`, never run.
-- So a Mac asleep all night runs the 08:00 sweep once when opened at 09:30, and does not run a 02:00 backup check at 14:00.
+Routines fire only while the core runs. At start, on `wake` (the SwiftUI app sends it when the Mac wakes) and after every tick, the scheduler looks for slots between the last one and now. All but the newest are recorded as `missed`; the newest runs if it is within `catch_up_hours`, otherwise it is `missed` too. At most 100 missed slots are examined per routine. So a Mac asleep all night runs the 08:00 sweep once when the core starts at 09:30, and does not run a 02:00 check at 14:00.
 
-## 5. Follow-ups
+## 5. Unattended rules
 
-A bot schedules a one-off by writing a routine file with `schedule: { at: ... }`. When it fires, the core starts a run for that bot in the routine's thread with the file's body as input. These runs are unattended (permissions.md §4).
+Every routine run is unattended and uses the file's `mode`. A call that would ask is refused with "Not allowed in this run", and the bot's final message lists every refused call. A thread reached from a routine run is unattended too.
 
-## 6. Unattended rules
+## 6. Running one now
 
-Every routine run is unattended, and it uses the routine's `mode` (frontmatter, default `auto`). A call that would ask is refused, and the run's last message lists what was refused, so the user can run it from the thread (permissions.md §4).
+`routine_run` (socket) or `routine_run` (stdio op) runs a routine immediately, outside its schedule. A thread started that way runs the same steps as §4.
 
 ## 7. Dreaming
 
-Memory cleanup and consolidation is a routine like any other: see context.md §4b. Bots can write routine files through the ordinary file tools (control.md §2).
+Not shipped. A dream routine would be an ordinary routine file that reads recent threads with the recall tools and edits the memory repo (context.md §8). The work is listed in build-plan.md.
