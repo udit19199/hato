@@ -5,7 +5,7 @@ use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer, write_png};
 use rune::{ElementInfo, Env, Runtime};
 
 use crate::model::{Run, ToolUse};
-use crate::protocol::{Audience, Author, Bot, Event, Message, MessageKind, Mode, Snapshot, Thread, ThreadKind};
+use crate::protocol::{Audience, Author, Bot, Message, MessageKind, Mode, Snapshot, Thread, ThreadKind};
 use crate::ui::{self, App, Link};
 
 const SIZE: (f32, f32) = (1100.0, 720.0);
@@ -68,27 +68,24 @@ pub fn chat() -> App {
         ],
         ..Snapshot::default()
     });
-    s.model.history(
-        "t1",
-        vec![
-            said("t1", 1, Author::User, "Find me three quiet places to stay in Alfama for the second week of January."),
-            said(
-                "t1",
-                2,
-                scout(),
-                "Here are three that fit: Casa Amora, a small guesthouse on a side street near the cathedral; Memmo Alfama, with a terrace over the river; and Santiago de Alfama, in a restored palace. All three are on pedestrian lanes, so nights are quiet.",
-            ),
-            said("t1", 3, Author::User, "Which one is closest to a tram stop?"),
-            said("t1", 4, scout(), "Santiago de Alfama. The 28 tram stops at Largo das Portas do Sol, about two minutes on foot."),
-        ],
-    );
+    s.model.history(vec![
+        said("t1", 1, Author::User, "Find me three quiet places to stay in Alfama for the second week of January."),
+        said(
+            "t1",
+            2,
+            scout(),
+            "Here are three that fit: Casa Amora, a small guesthouse on a side street near the cathedral; Memmo Alfama, with a terrace over the river; and Santiago de Alfama, in a restored palace. All three are on pedestrian lanes, so nights are quiet.",
+        ),
+        said("t1", 3, Author::User, "Which one is closest to a tram stop?"),
+        said("t1", 4, scout(), "Santiago de Alfama. The 28 tram stops at Largo das Portas do Sol, about two minutes on foot."),
+    ]);
     s.selected = Some("t1".into());
     s
 }
 
 pub fn streaming() -> App {
     let mut s = chat();
-    s.model.apply(Event::Message { thread_id: "t1".into(), author: "user".into(), text: "Book the cheapest of the three for Jan 12 to 19, and check the cancellation terms.".into() });
+    s.model.add_message(said("t1", 5, Author::User, "Book the cheapest of the three for Jan 12 to 19, and check the cancellation terms."));
     s.model.runs.push(Run {
         thread_id: "t1".into(),
         bot: "scout".into(),

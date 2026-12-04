@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::protocol::{Ask, Author, Bot, Event, Message, MessageKind, Routine, Snapshot, Thread};
+use crate::protocol::{Ask, Author, Bot, Event, Message, Routine, Snapshot, Thread};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToolUse {
@@ -18,6 +18,13 @@ pub struct Run {
     pub tools: Vec<ToolUse>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct RunError {
+    pub thread_id: String,
+    pub bot: String,
+    pub text: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Model {
     pub bots: Vec<Bot>,
@@ -26,6 +33,7 @@ pub struct Model {
     pub asks: Vec<Ask>,
     pub messages: HashMap<String, Vec<Message>>,
     pub runs: Vec<Run>,
+    pub errors: Vec<RunError>,
 }
 
 impl Model {
@@ -45,6 +53,7 @@ impl Model {
         self.asks = snapshot.asks;
         let threads = &self.threads;
         self.messages.retain(|id, _| threads.iter().any(|t| &t.id == id));
+        self.errors.retain(|e| threads.iter().any(|t| t.id == e.thread_id));
     }
 
     pub fn thread(&self, id: &str) -> Option<&Thread> {
@@ -61,8 +70,24 @@ impl Model {
         self.messages.get(thread_id).map_or(&[], Vec::as_slice)
     }
 
+    pub fn has_older(&self, thread_id: &str) -> bool {
+        self.messages(thread_id).first().is_some_and(|m| m.seq > 1)
+    }
+
+    pub fn last_user_text(&self, thread_id: &str) -> Option<&str> {
+        self.messages(thread_id).iter().rev().find(|m| m.author == Author::User).map(|m| m.text.as_str())
+    }
+
     pub fn runs_in<'a>(&'a self, thread_id: &'a str) -> impl Iterator<Item = &'a Run> {
         self.runs.iter().filter(move |r| r.thread_id == thread_id)
+    }
+
+    pub fn errors_in<'a>(&'a self, thread_id: &'a str) -> impl Iterator<Item = &'a RunError> {
+        self.errors.iter().filter(move |e| e.thread_id == thread_id)
+    }
+
+    pub fn asks_in<'a>(&'a self, thread_id: &'a str) -> impl Iterator<Item = &'a Ask> {
+        self.asks.iter().filter(move |a| a.thread_id == thread_id)
     }
 
     pub fn is_running(&self, thread_id: &str) -> bool {
@@ -76,42 +101,42 @@ impl Model {
         }
     }
 
-    pub fn history(&mut self, thread_id: &str, mut history: Vec<Message>) {
-        let newest = history.last().map_or(0, |m| m.seq);
-        let local = self.messages.remove(thread_id).unwrap_or_default();
-        history.extend(local.into_iter().filter(|m| m.seq > newest));
-        self.messages.insert(thread_id.to_string(), history);
+    pub fn remove_thread(&mut self, thread_id: &str) {
+        self.threads.retain(|t| t.id != thread_id);
+        self.messages.remove(thread_id);
+        self.runs.retain(|r| r.thread_id != thread_id);
+        self.asks.retain(|a| a.thread_id != thread_id);
+        self.errors.retain(|e| e.thread_id != thread_id);
+    }
+
+    pub fn answered(&mut self, ask_id: &str) {
+        self.asks.retain(|a| a.id != ask_id);
+    }
+
+    pub fn history(&mut self, page: Vec<Message>) {
+        for message in page {
+            self.add_message(message);
+        }
     }
 
     pub fn add_message(&mut self, message: Message) {
+        if let Some(thread) = self.threads.iter_mut().find(|t| t.id == message.thread_id)
+            && message.seq > thread.last_seq
+        {
+            thread.last_seq = message.seq;
+            thread.last_activity_at.clone_from(&message.created_at);
+        }
+        match &message.author {
+            Author::User => self.errors.retain(|e| e.thread_id != message.thread_id),
+            Author::Bot { bot_id } => self.runs.retain(|r| !(r.thread_id == message.thread_id && &r.bot == bot_id)),
+            Author::System => {}
+        }
         let list = self.messages.entry(message.thread_id.clone()).or_default();
-        if list.iter().any(|m| m.id == message.id) {
+        let at = list.partition_point(|m| m.seq < message.seq);
+        if list.get(at).is_some_and(|m| m.seq == message.seq) {
             return;
         }
-        if let Some(local) = list.iter_mut().rev().find(|m| m.id.is_empty() && m.author == message.author && m.text == message.text) {
-            *local = message;
-            return;
-        }
-        let at = list.partition_point(|m| m.seq <= message.seq);
         list.insert(at, message);
-    }
-
-    fn post(&mut self, thread_id: &str, author: Author, text: String) {
-        let list = self.messages.entry(thread_id.to_string()).or_default();
-        if list.last().is_some_and(|m| m.author == author && m.text == text) {
-            return;
-        }
-        let seq = list.last().map_or(0, |m| m.seq) + 1;
-        list.push(Message {
-            id: String::new(),
-            thread_id: thread_id.to_string(),
-            seq,
-            episode_id: String::new(),
-            author,
-            kind: MessageKind::Chat,
-            text,
-            created_at: String::new(),
-        });
     }
 
     fn run_mut(&mut self, thread_id: String, bot: String, run: u64) -> &mut Run {
@@ -128,41 +153,30 @@ impl Model {
     pub fn apply(&mut self, event: Event) {
         match event {
             Event::Thread { thread: Some(thread), .. } => self.upsert_thread(thread),
-            Event::Thread { thread_id, thread: None } => {
-                self.threads.retain(|t| t.id != thread_id);
-                self.messages.remove(&thread_id);
-                self.runs.retain(|r| r.thread_id != thread_id);
-                self.asks.retain(|a| a.thread_id != thread_id);
-            }
-            Event::Message { thread_id, author, text } => {
-                let author = Author::from_event(&author);
-                if let Author::Bot { bot_id } = &author {
-                    self.runs.retain(|r| !(r.thread_id == thread_id && &r.bot == bot_id));
-                }
-                self.post(&thread_id, author, text);
-            }
+            Event::Thread { thread_id, thread: None } => self.remove_thread(&thread_id),
+            Event::Message { message } => self.add_message(message),
             Event::RunStart { thread_id, bot, run } => {
+                self.errors.retain(|e| !(e.thread_id == thread_id && e.bot == bot));
                 self.run_mut(thread_id, bot, run);
             }
             Event::Delta { thread_id, bot, run, text } => self.run_mut(thread_id, bot, run).text.push_str(&text),
             Event::Tool { thread_id, bot, run, name, ms, is_error } => {
                 self.run_mut(thread_id, bot, run).tools.push(ToolUse { name, ms, is_error });
             }
-            Event::RunEnd { thread_id, bot, run, text, error } => {
+            Event::RunEnd { thread_id, bot, run, error } => {
                 self.runs.retain(|r| !(r.thread_id == thread_id && r.bot == bot && r.run == run));
-                if let Some(text) = text.filter(|t| !t.is_empty()) {
-                    self.post(&thread_id, Author::Bot { bot_id: bot }, text);
-                }
-                if let Some(error) = error {
-                    self.post(&thread_id, Author::System, error);
+                self.asks.retain(|a| !(a.thread_id == thread_id && a.bot == bot));
+                if let Some(text) = error {
+                    self.errors.push(RunError { thread_id, bot, text });
                 }
             }
             Event::Idle { thread_id } => self.runs.retain(|r| r.thread_id != thread_id),
-            Event::Ask { thread_id, bot, id, tool, input, tool_kind, .. } => {
+            Event::Ask { thread_id, bot, id, tool, input, tool_kind } => {
                 if !self.asks.iter().any(|a| a.id == id) {
                     self.asks.push(Ask { id, thread_id, bot, tool, input, tool_kind });
                 }
             }
+            Event::Bots { bots } => self.bots = bots,
             Event::Unknown => {}
         }
     }

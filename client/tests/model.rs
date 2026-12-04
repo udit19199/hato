@@ -1,6 +1,7 @@
-use hato::model::{Model, ToolUse};
-use hato::protocol::{Author, Event, Message, MessageKind, Running, Snapshot};
+use hato::model::{Model, RunError, ToolUse};
+use hato::protocol::{Author, Bot, Event, Message, MessageKind, Running, Snapshot, ToolKind};
 use hato::snapshot;
+use serde_json::json;
 
 fn delta(text: &str) -> Event {
     Event::Delta { thread_id: "t1".into(), bot: "scout".into(), run: 1, text: text.into() }
@@ -8,6 +9,27 @@ fn delta(text: &str) -> Event {
 
 fn start() -> Event {
     Event::RunStart { thread_id: "t1".into(), bot: "scout".into(), run: 1 }
+}
+
+fn end(error: Option<&str>) -> Event {
+    Event::RunEnd { thread_id: "t1".into(), bot: "scout".into(), run: 1, error: error.map(str::to_string) }
+}
+
+fn message(seq: u64, author: Author, text: &str) -> Message {
+    Message {
+        id: format!("m{seq}"),
+        thread_id: "t1".into(),
+        seq,
+        episode_id: "e1".into(),
+        author,
+        kind: MessageKind::Chat,
+        text: text.into(),
+        created_at: format!("2026-12-04T10:00:{seq:02}Z"),
+    }
+}
+
+fn scout() -> Author {
+    Author::Bot { bot_id: "scout".into() }
 }
 
 fn base() -> Model {
@@ -31,28 +53,40 @@ fn deltas_append_to_the_running_reply() {
 }
 
 #[test]
-fn the_final_reply_shows_once() {
+fn the_final_reply_shows_once_and_moves_the_thread_up() {
     let mut m = base();
     let before = m.messages("t1").len();
     m.apply(start());
     m.apply(delta("Hello"));
-    m.apply(Event::Message { thread_id: "t1".into(), author: "scout".into(), text: "Hello there".into() });
+    m.apply(Event::Message { message: message(5, scout(), "Hello there") });
     assert!(!m.is_running("t1"));
-    m.apply(Event::RunEnd { thread_id: "t1".into(), bot: "scout".into(), run: 1, text: Some("Hello there".into()), error: None });
+    m.apply(end(None));
     m.apply(Event::Idle { thread_id: "t1".into() });
+    m.history(vec![message(5, scout(), "Hello there")]);
     assert_eq!(m.messages("t1").len(), before + 1);
     assert_eq!(texts(&m).last(), Some(&"Hello there"));
-    assert_eq!(m.messages("t1").last().map(|x| x.author.clone()), Some(Author::Bot { bot_id: "scout".into() }));
+    assert_eq!(m.thread("t1").map(|t| (t.last_seq, t.last_activity_at.as_str())), Some((5, "2026-12-04T10:00:05Z")));
+    assert!(m.errors.is_empty());
 }
 
 #[test]
-fn run_end_without_a_message_still_posts_the_reply_and_the_error() {
+fn a_run_error_is_kept_until_the_next_user_message() {
     let mut m = base();
     m.apply(start());
-    m.apply(Event::RunEnd { thread_id: "t1".into(), bot: "scout".into(), run: 1, text: Some("Partial".into()), error: Some("The model timed out.".into()) });
-    let tail: Vec<&str> = texts(&m).into_iter().rev().take(2).collect();
-    assert_eq!(tail, vec!["The model timed out.", "Partial"]);
-    assert_eq!(m.messages("t1").last().map(|x| x.author.clone()), Some(Author::System));
+    m.apply(end(Some("The model timed out.")));
+    assert_eq!(m.errors_in("t1").collect::<Vec<_>>(), [&RunError { thread_id: "t1".into(), bot: "scout".into(), text: "The model timed out.".into() }]);
+    assert!(!m.is_running("t1"));
+    assert_eq!(m.last_user_text("t1"), Some("Which one is closest to a tram stop?"));
+    m.apply(Event::Message { message: message(5, Author::User, "Which one is closest to a tram stop?") });
+    assert_eq!(m.errors_in("t1").count(), 0);
+}
+
+#[test]
+fn a_new_run_of_the_same_bot_clears_its_error() {
+    let mut m = base();
+    m.apply(end(Some("Failed.")));
+    m.apply(start());
+    assert_eq!(m.errors_in("t1").count(), 0);
 }
 
 #[test]
@@ -74,24 +108,17 @@ fn a_thread_event_upserts_and_a_bare_one_deletes() {
     changed.last_activity_at = "2026-12-05T00:00:00Z".into();
     m.apply(Event::Thread { thread_id: "t2".into(), thread: Some(changed) });
     assert_eq!(m.threads_by_activity().first().map(|t| t.title.as_str()), Some("Weekly review, December"));
+    m.apply(end(Some("Failed.")));
     m.apply(Event::Thread { thread_id: "t1".into(), thread: None });
     assert!(m.thread("t1").is_none());
     assert!(m.messages("t1").is_empty());
+    assert!(m.errors.is_empty());
 }
 
 #[test]
 fn the_user_message_from_send_and_its_event_merge() {
-    let sent = Message {
-        id: "m9".into(),
-        thread_id: "t1".into(),
-        seq: 5,
-        episode_id: "e1".into(),
-        author: Author::User,
-        kind: MessageKind::Chat,
-        text: "Thanks".into(),
-        created_at: "2026-12-04T10:00:00Z".into(),
-    };
-    let event = Event::Message { thread_id: "t1".into(), author: "user".into(), text: "Thanks".into() };
+    let sent = message(5, Author::User, "Thanks");
+    let event = Event::Message { message: sent.clone() };
     let mut first = base();
     first.add_message(sent.clone());
     first.apply(event.clone());
@@ -99,16 +126,19 @@ fn the_user_message_from_send_and_its_event_merge() {
     second.apply(event);
     second.add_message(sent);
     assert_eq!(first.messages("t1"), second.messages("t1"));
-    assert_eq!(first.messages("t1").last().map(|m| m.id.as_str()), Some("m9"));
+    assert_eq!(first.messages("t1").len(), 5);
 }
 
 #[test]
-fn history_keeps_newer_local_messages() {
+fn an_older_page_goes_in_front() {
     let mut m = base();
-    m.apply(Event::Message { thread_id: "t1".into(), author: "user".into(), text: "Newer".into() });
-    let older = base().messages("t1").to_vec();
-    m.history("t1", older);
-    assert_eq!(texts(&m).last(), Some(&"Newer"));
+    let all = m.messages("t1").to_vec();
+    m.messages.clear();
+    m.history(all[2..].to_vec());
+    assert!(m.has_older("t1"));
+    m.history(all[..2].to_vec());
+    assert_eq!(m.messages("t1"), all.as_slice());
+    assert!(!m.has_older("t1"));
 }
 
 #[test]
@@ -124,6 +154,34 @@ fn a_snapshot_keeps_streamed_text_of_runs_still_running() {
     };
     m.load(snap);
     assert_eq!(m.runs_in("t1").next().map(|r| r.text.as_str()), Some("Hello"));
+}
+
+#[test]
+fn asks_arrive_once_and_leave_when_answered_or_the_run_ends() {
+    let mut m = base();
+    let ask = |id: &str| Event::Ask {
+        thread_id: "t1".into(),
+        bot: "scout".into(),
+        id: id.into(),
+        tool: "write".into(),
+        input: json!({"path": "notes.md"}),
+        tool_kind: ToolKind::Edit,
+    };
+    m.apply(ask("a1"));
+    m.apply(ask("a1"));
+    m.apply(ask("a2"));
+    assert_eq!(m.asks_in("t1").count(), 2);
+    m.answered("a1");
+    assert_eq!(m.asks_in("t1").map(|a| a.id.as_str()).collect::<Vec<_>>(), ["a2"]);
+    m.apply(end(None));
+    assert_eq!(m.asks_in("t1").count(), 0);
+}
+
+#[test]
+fn a_bots_event_replaces_the_bot_list() {
+    let mut m = base();
+    m.apply(Event::Bots { bots: vec![Bot { id: "atlas".into(), description: "Maps.".into() }] });
+    assert_eq!(m.bots.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["atlas"]);
 }
 
 #[test]

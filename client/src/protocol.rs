@@ -56,16 +56,6 @@ pub enum Author {
     System,
 }
 
-impl Author {
-    pub fn from_event(author: &str) -> Author {
-        match author {
-            "user" => Author::User,
-            "system" => Author::System,
-            bot => Author::Bot { bot_id: bot.to_string() },
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MessageKind {
@@ -101,6 +91,7 @@ pub struct Routine {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolKind {
+    Read,
     Edit,
     Act,
 }
@@ -221,28 +212,35 @@ pub enum Event {
         #[serde(default)]
         thread: Option<Thread>,
     },
-    #[serde(rename_all = "camelCase")]
-    Message { thread_id: String, author: String, text: String },
+    Message { message: Message },
     #[serde(rename_all = "camelCase")]
     RunStart { thread_id: String, bot: String, run: u64 },
     #[serde(rename_all = "camelCase")]
     Delta { thread_id: String, bot: String, run: u64, text: String },
     #[serde(rename_all = "camelCase")]
-    Tool { thread_id: String, bot: String, run: u64, name: String, ms: f64, is_error: bool },
+    Tool {
+        thread_id: String,
+        bot: String,
+        run: u64,
+        name: String,
+        #[serde(default)]
+        ms: f64,
+        #[serde(default)]
+        is_error: bool,
+    },
     #[serde(rename_all = "camelCase")]
     RunEnd {
         thread_id: String,
         bot: String,
         run: u64,
         #[serde(default)]
-        text: Option<String>,
-        #[serde(default)]
         error: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
     Idle { thread_id: String },
     #[serde(rename_all = "camelCase")]
-    Ask { thread_id: String, bot: String, run: u64, id: String, tool: String, input: Value, tool_kind: ToolKind },
+    Ask { thread_id: String, bot: String, id: String, tool: String, input: Value, tool_kind: ToolKind },
+    Bots { bots: Vec<Bot> },
     #[serde(other)]
     Unknown,
 }

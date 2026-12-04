@@ -93,7 +93,7 @@ impl App {
         if let Some(client) = &self.client {
             let command = Command::History { thread_id: id.clone(), before_seq: None, limit: None };
             client.call(command, move |s: &mut App, history: Vec<Message>, tx: &mut Tx| {
-                s.model.history(&id, history);
+                s.model.history(history);
                 tx.scroll_to_bottom("messages");
             });
         }

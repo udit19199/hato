@@ -52,22 +52,21 @@ fn serve(stream: UnixStream, listeners: Listeners) {
                 }}),
             ),
             Some("send") => {
-                let text = request["text"].clone();
-                write(
-                    &mut out,
-                    json!({"id": id, "ok": true, "result": {"id": "m1", "threadId": "t1", "seq": 1, "episodeId": "e1",
-                        "author": {"kind": "user"}, "kind": "chat", "text": text, "createdAt": "2026-12-04T09:01:00Z"}}),
-                );
+                let sent = json!({"id": "m1", "threadId": "t1", "seq": 1, "episodeId": "e1", "author": {"kind": "user"},
+                    "kind": "chat", "text": request["text"], "createdAt": "2026-12-04T09:01:00Z"});
+                let reply = json!({"id": "m2", "threadId": "t1", "seq": 2, "episodeId": "e1", "author": {"kind": "bot", "botId": "scout"},
+                    "kind": "chat", "text": "Hello", "createdAt": "2026-12-04T09:01:01Z"});
+                write(&mut out, json!({"id": id, "ok": true, "result": sent}));
                 broadcast(
                     &listeners,
                     &[
-                        json!({"type": "message", "threadId": "t1", "author": "user", "text": text}),
+                        json!({"type": "message", "threadId": "t1", "author": "user", "text": sent["text"], "message": sent}),
                         json!({"type": "run_start", "threadId": "t1", "bot": "scout", "run": 1}),
                         json!({"type": "delta", "threadId": "t1", "bot": "scout", "run": 1, "text": "Hel"}),
                         json!({"type": "tool", "threadId": "t1", "bot": "scout", "run": 1, "name": "read", "ms": 120, "isError": false}),
                         json!({"type": "mood", "threadId": "t1"}),
                         json!({"type": "delta", "threadId": "t1", "bot": "scout", "run": 1, "text": "lo"}),
-                        json!({"type": "message", "threadId": "t1", "author": "scout", "text": "Hello"}),
+                        json!({"type": "message", "threadId": "t1", "author": "scout", "text": "Hello", "message": reply}),
                         json!({"type": "run_end", "threadId": "t1", "bot": "scout", "run": 1, "text": "Hello"}),
                         json!({"type": "idle", "threadId": "t1"}),
                     ],
