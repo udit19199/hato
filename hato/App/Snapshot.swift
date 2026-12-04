@@ -68,8 +68,32 @@ enum Snapshot {
             failure: "The core process exited; it restarts on the next message."),
         ], updatedAt: now.addingTimeInterval(-1200)))
     }
+    // A routine thread the core created, with the mode its file set.
+    var routineThread: Conversation?
+    if let mail = bots.first(where: { $0.name.lowercased() == "mail" }) ?? luffy {
+      let thread = Conversation(
+        title: "morning-sweep", botID: mail.id,
+        messages: [
+          StoredMessage(
+            role: .user,
+            content: "Sweep unread mail from the last 24 hours and end with a 5-line brief."),
+          StoredMessage(
+            role: .assistant,
+            content: "Swept 23 messages. 14 newsletters archived, 3 drafts wait for you, 2 need you, and today has one clash at 15:00.",
+            botID: mail.id),
+        ], updatedAt: now.addingTimeInterval(-1800), mode: .auto,
+        coreThreadID: "thr_01K5MORNING", threadKind: "routine")
+      routineThread = thread
+      fixtures.append(thread)
+    }
     store.replaceContents(fixtures, selectedID: fixtures.first?.id)
     if let workingID { runner.snapshotRunning.insert(workingID) }
+    runner.replaceRoutines([
+      CoreRoutine(
+        id: "morning-sweep", description: "Inbox sweep and brief before work.", enabled: true),
+      CoreRoutine(
+        id: "weekly-review", description: "Review the week's receipts and flags.", enabled: false),
+    ])
 
     for dark in [true, false] {
       let tag = dark ? "dark" : "light"
@@ -91,6 +115,33 @@ enum Snapshot {
         .padding()
         .frame(width: 1100),
         name: "07-composer-typed-\(tag)", dark: dark, in: directory)
+      render(
+        ComposerView(
+          placeholder: "Message Mail", isRunning: false, isDisabled: false,
+          text: .constant("Run the morning sweep"), mode: .supervised, onModeChange: { _ in },
+          onStop: {}, onSend: {})
+        .padding()
+        .frame(width: 1100),
+        name: "08-mode-picker-\(tag)", dark: dark, in: directory)
+      render(
+        ApprovalCard(
+          approval: PiSessions.Approval(
+            id: "ask_7", conversationID: UUID(), title: "gmail_send",
+            message: """
+              {
+                "body" : "Tuesday 18 Nov at 3 pm works for me.",
+                "subject" : "Re: Interview slot next week",
+                "to" : "priya@acme.com"
+              }
+              """, isCore: true)
+        ) { _, _ in }
+        .padding()
+        .frame(maxWidth: 720, alignment: .leading),
+        name: "09-ask-card-\(tag)", dark: dark, in: directory)
+      if let routineThread {
+        store.replaceContents(fixtures, selectedID: routineThread.id)
+        render(AppShell(), name: "10-routine-thread-\(tag)", dark: dark, in: directory)
+      }
       render(SettingsView(), name: "05-settings-\(tag)", dark: dark, in: directory)
       render(
         ContentUnavailableView(
