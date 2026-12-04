@@ -11,14 +11,11 @@ import type {
   Thread,
   ThreadKind,
 } from "./domain.ts";
+import { formatBots, formatSearch, formatThreads, messageLine } from "./format.ts";
 
 export type ControlCaller = { botId: string; threadId: string };
 
 const MODE_RANK: Record<Mode, number> = { supervised: 0, auto: 1, full: 2 };
-
-function authorName(author: Author): string {
-  return author.kind === "bot" ? author.botId : author.kind;
-}
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -54,11 +51,6 @@ export function listBots(host: ControlHost): BotInfo[] {
   return host.bots();
 }
 
-export function formatBots(bots: BotInfo[]): string {
-  if (bots.length === 0) return "No bots.";
-  return bots.map((bot) => (bot.description ? `${bot.id} — ${bot.description}` : bot.id)).join("\n");
-}
-
 export function listThreads(
   host: ControlHost,
   input: { query?: string; caller?: ControlCaller },
@@ -71,13 +63,6 @@ export function listThreads(
     .listThreads(filter)
     .filter((thread) => !sharedOnly || thread.audience === "shared")
     .sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt));
-}
-
-export function formatThreads(threads: Thread[]): string {
-  if (threads.length === 0) return "No threads.";
-  return threads
-    .map((thread) => `${thread.id} · ${thread.title} · members: ${thread.members.join(", ")} · last activity: ${thread.lastActivityAt}`)
-    .join("\n");
 }
 
 export function readThread(
@@ -97,7 +82,7 @@ export function readThread(
 export function formatRead(thread: Thread, messages: Message[]): string {
   const header = `Thread ${thread.id} "${thread.title}" · members: ${thread.members.join(", ")}`;
   if (messages.length === 0) return `${header}\nNo messages.`;
-  const lines = messages.map((message) => `[${authorName(message.author)}] ${message.text}`);
+  const lines = messages.map(messageLine);
   const kept: string[] = [];
   let size = 0;
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -123,13 +108,6 @@ export function searchThreads(
     memberBot: input.caller?.botId,
     audience: sharedOnly ? "shared" : undefined,
   });
-}
-
-export function formatSearch(hits: SearchHit[]): string {
-  if (hits.length === 0) return "No messages found.";
-  return hits
-    .map((hit) => `${hit.threadTitle} (${hit.threadId}) · ${hit.createdAt} · ${authorName(hit.author)} · ${hit.messageId}\n${hit.snippet}`)
-    .join("\n\n");
 }
 
 export function sendToThread(

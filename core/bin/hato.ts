@@ -1,10 +1,4 @@
-import { connect } from "node:net";
-import { homedir } from "node:os";
-import { join } from "node:path";
-import { createInterface } from "node:readline";
-import type { ControlEvent, Message, Thread } from "../src/domain.ts";
-
-type Reply = { id?: number; ok?: boolean; result?: unknown; error?: string; event?: ControlEvent };
+import { connectCore, defaultSocketPath, sendAndWait } from "../src/client.ts";
 
 function parseFlags(argv: string[]): {
   socketPath: string;
@@ -12,7 +6,7 @@ function parseFlags(argv: string[]): {
   args: string[];
   flags: Map<string, string | true>;
 } {
-  let socketPath = process.env.HATO_SOCKET ?? join(homedir(), "Library", "Application Support", "Hato", "control.sock");
+  let socketPath = defaultSocketPath();
   const args: string[] = [];
   const flags = new Map<string, string | true>();
   for (let i = 0; i < argv.length; i++) {
@@ -70,76 +64,23 @@ async function main(): Promise<void> {
       );
   }
 
-  const socket = connect(socketPath);
-  await new Promise<void>((resolve, reject) => {
-    socket.once("connect", resolve);
-    socket.once("error", reject);
-  });
-
-  const pending = new Map<number, (reply: Reply) => void>();
-  const seenIdle = new Set<string>();
-  let waitFor = "";
-  let resolveIdle: (() => void) | undefined;
-  let onEvent: ((event: ControlEvent) => void) | undefined;
-
-  createInterface({ input: socket }).on("line", (line) => {
-    const reply = JSON.parse(line) as Reply;
-    if (reply.id !== undefined) {
-      pending.get(reply.id)?.(reply);
-      pending.delete(reply.id);
-    } else if (reply.event) {
-      onEvent?.(reply.event);
-    }
-  });
-
-  let nextId = 1;
-  const call = (body: Record<string, unknown>): Promise<Reply> => {
-    const id = nextId++;
-    socket.write(`${JSON.stringify({ id, ...body })}\n`);
-    return new Promise((resolve) => pending.set(id, resolve));
-  };
+  const connection = await connectCore(socketPath);
+  const print = (value: unknown) => process.stdout.write(`${JSON.stringify(value)}\n`);
 
   if (cmd === "events") {
-    onEvent = (event) => process.stdout.write(`${JSON.stringify(event)}\n`);
-    const reply = await call(request);
-    if (!reply.ok) throw new Error(reply.error ?? "events failed");
+    connection.onEvent = print;
+    await connection.call(request);
     await new Promise(() => {});
   }
 
-  let idle: Promise<void> | undefined;
   if (wait && (cmd === "send" || cmd === "create")) {
-    onEvent = (event) => {
-      process.stdout.write(`${JSON.stringify(event)}\n`);
-      if (event.type === "idle") {
-        seenIdle.add(event.threadId);
-        if (event.threadId === waitFor) resolveIdle?.();
-      }
-    };
-    idle = new Promise((resolve) => {
-      resolveIdle = resolve;
-    });
-    const reply = await call({ cmd: "events" });
-    if (!reply.ok) throw new Error(reply.error ?? "events failed");
+    connection.onEvent = print;
+    print((await sendAndWait(connection, { ...request, cmd })).messages);
+  } else {
+    print(await connection.call(request));
   }
 
-  const reply = await call(request);
-  if (!reply.ok) throw new Error(reply.error ?? "request failed");
-  process.stdout.write(`${JSON.stringify(reply.result)}\n`);
-
-  if (idle) {
-    const created = reply.result as { thread: Thread; message: Message };
-    const threadId = cmd === "create" ? created.thread.id : (reply.result as Message).threadId;
-    const after = cmd === "create" ? created.message.seq : (reply.result as Message).seq;
-    waitFor = threadId;
-    if (seenIdle.has(threadId)) resolveIdle?.();
-    await idle;
-    const page = await call({ cmd: "read", threadId, limit: 50 });
-    if (!page.ok) throw new Error(page.error ?? "read failed");
-    const messages = (page.result as Message[]).filter((message) => message.seq > after);
-    process.stdout.write(`${JSON.stringify(messages)}\n`);
-  }
-
-  socket.end();
+  connection.close();
 }
 
 try {
