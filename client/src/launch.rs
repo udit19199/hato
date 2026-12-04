@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 pub const STARTING: &str = "Starting Hato…";
 pub const NO_NODE: &str = "Node was not found. Install Node 24 or set HATO_NODE.";
 pub const NO_CORE: &str = "Hato's core was not found.";
+const MIN_NODE: u32 = 24;
 const STOPPED: &str = "Hato's core stopped.";
 const EARLY: Duration = Duration::from_secs(5);
 const READY_WAIT: Duration = Duration::from_secs(30);
@@ -22,6 +23,8 @@ pub struct Launch {
     pub node_hints: Vec<PathBuf>,
     pub exe: PathBuf,
     pub path: Option<OsString>,
+    pub root: PathBuf,
+    pub home: PathBuf,
 }
 
 pub fn default_socket(home: &Path, xdg_state: Option<PathBuf>) -> PathBuf {
@@ -42,9 +45,29 @@ pub fn find_core(hints: &[PathBuf], exe: &Path) -> Option<PathBuf> {
     dirs.into_iter().find(|dir| dir.join("src/server.ts").is_file())
 }
 
-pub fn find_node(hints: &[PathBuf], path: Option<&OsStr>) -> Option<PathBuf> {
+fn newest_nvm_node(versions: &Path) -> Option<PathBuf> {
+    let number = |name: &str| name.strip_prefix('v')?.split('.').map(|part| part.parse::<u64>().ok()).collect::<Option<Vec<_>>>();
+    let found = std::fs::read_dir(versions).ok()?.filter_map(Result::ok);
+    found.filter_map(|entry| Some((number(entry.file_name().to_str()?)?, entry.path().join("bin/node")))).filter(|(_, node)| node.is_file()).max().map(|(_, node)| node)
+}
+
+pub fn find_node(hints: &[PathBuf], path: Option<&OsStr>, root: &Path, home: &Path) -> Option<PathBuf> {
     let on_path = path.into_iter().flat_map(std::env::split_paths).map(|dir| dir.join("node"));
-    hints.iter().cloned().chain(on_path).find(|file| file.is_file())
+    let linux = ["usr/bin/node", "snap/bin/node"].into_iter().filter(|_| cfg!(target_os = "linux")).map(|file| root.join(file));
+    let installs = [root.join("opt/homebrew/bin/node"), root.join("usr/local/bin/node")]
+        .into_iter()
+        .chain([".volta/bin/node", ".local/share/fnm/aliases/default/bin/node", ".fnm/aliases/default/bin/node"].map(|file| home.join(file)))
+        .chain(newest_nvm_node(&home.join(".nvm/versions/node")))
+        .chain([".asdf/shims/node", ".local/share/mise/shims/node"].map(|file| home.join(file)))
+        .chain(linux);
+    hints.iter().cloned().chain(on_path).chain(installs).find(|file| file.is_file())
+}
+
+fn node_major(node: &Path) -> Result<u32, String> {
+    let out = Command::new(node).arg("--version").stdin(Stdio::null()).stderr(Stdio::null()).output().map_err(|e| format!("Could not start {}: {e}", node.display()))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let major = text.trim().strip_prefix('v').and_then(|version| version.split('.').next()).and_then(|major| major.parse().ok());
+    major.ok_or_else(|| format!("Could not read the Node version of {}.", node.display()))
 }
 
 pub fn last_line(log: &str) -> Option<&str> {
@@ -79,6 +102,8 @@ impl Launch {
             node_hints: hints(node_flag, "HATO_NODE"),
             exe: std::env::current_exe().unwrap_or_default(),
             path: var("PATH"),
+            root: PathBuf::from("/"),
+            home,
         }
     }
 
@@ -117,8 +142,12 @@ impl Launch {
             return Ok(());
         }
         starting();
-        let node = find_node(&self.node_hints, self.path.as_deref()).ok_or(NO_NODE)?;
+        let node = find_node(&self.node_hints, self.path.as_deref(), &self.root, &self.home).ok_or(NO_NODE)?;
         let core = find_core(&self.core_hints, &self.exe).ok_or(NO_CORE)?;
+        let major = node_major(&node)?;
+        if major < MIN_NODE {
+            return Err(format!("Node {MIN_NODE} or later is needed; found v{major}."));
+        }
         let began = Instant::now();
         let (mut child, from) = self.spawn(&node, &core)?;
         let log = self.log_file();
