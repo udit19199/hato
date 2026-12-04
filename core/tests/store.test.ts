@@ -195,6 +195,7 @@ test("thread ids, defaults, setters and list filters", () => {
   assert.equal(custom.mode, "full");
   assert.equal(custom.audience, "private");
   assert.equal(custom.routineId, null);
+  assert.deepEqual(store.listThreads()[0].members, ["mail", "calendar"]);
 
   const generated = store.createThread({ kind: "direct", title: "Alpha", members: ["mail"] });
   assert.match(generated.id, /^thr_[0-9A-HJKMNP-TV-Z]{26}$/);

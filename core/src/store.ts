@@ -285,11 +285,11 @@ class SqliteStore implements Store {
       params.push(filter.memberBot);
     }
     const sql =
-      "SELECT * FROM threads" +
+      "SELECT *, (SELECT json_group_array(bot_id ORDER BY position) FROM thread_members WHERE thread_id = threads.id) AS members FROM threads" +
       (where.length > 0 ? " WHERE " + where.join(" AND ") : "") +
       " ORDER BY last_activity_at DESC, created_at DESC";
-    const rows = this.db.prepare(sql).all(...params) as ThreadRow[];
-    return rows.map((row) => toThread(row, this.membersOf(row.id)));
+    const rows = this.db.prepare(sql).all(...params) as (ThreadRow & { members: string })[];
+    return rows.map((row) => toThread(row, JSON.parse(row.members) as string[]));
   }
 
   setMembers(threadId: string, members: string[]): Thread {
