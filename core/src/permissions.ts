@@ -33,7 +33,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-function expandTilde(raw: string, home: string): string {
+export function expandTilde(raw: string, home: string): string {
   const path = raw.startsWith("@") ? raw.slice(1) : raw;
   if (path === "~") return home;
   if (path.startsWith("~/")) return home + path.slice(1);
