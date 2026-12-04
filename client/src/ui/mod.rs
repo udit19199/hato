@@ -3,40 +3,63 @@ pub mod composer;
 pub mod ask;
 pub mod new_chat;
 pub mod routines;
+pub mod settings;
 pub mod sidebar;
 pub mod theme;
 
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use rune::{AppHandle, Color, Cx, El, KeyEvent, TextEdit, Tx, col, el, row, text};
+use rune::{AppHandle, Color, Cx, El, FileDialogOptions, KeyEvent, TextEdit, Tx, col, el, row, text};
+use rune_kit::{ButtonVariant, ComboboxState, Spinner};
 use serde::de::DeserializeOwned;
 
 use crate::conn::{Conn, Feed};
+use crate::launch::{Launch, STARTING};
 use crate::model::Model;
-use crate::protocol::{Command, Created, Decision, Event, Message, Mode, Thread};
+use crate::protocol::{Command, Created, Decision, Event, Message, Mode, SettingKey, Settings, Thread};
 use theme::{CARD_PADDING, GUTTER, STACK_GAP, Theme};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Link {
     Connecting,
+    Starting,
     Up,
     Down(String),
+    Failed(String),
 }
 
 #[derive(Clone)]
 pub struct Client {
     conn: Arc<Conn>,
+    launch: Arc<Launch>,
+    watching: Arc<AtomicBool>,
     handle: AppHandle<App>,
 }
 
 impl Client {
-    pub fn new(conn: Arc<Conn>, handle: AppHandle<App>) -> Client {
-        Client { conn, handle }
+    pub fn new(conn: Arc<Conn>, launch: Launch, handle: AppHandle<App>) -> Client {
+        Client { conn, launch: Arc::new(launch), watching: Arc::default(), handle }
     }
 
     pub fn start(&self) {
-        let handle = self.handle.clone();
-        self.conn.clone().watch(move |feed| handle.update(move |s, tx| s.feed(feed, tx)));
+        let client = self.clone();
+        std::thread::spawn(move || {
+            let (starting, exited) = (client.handle.clone(), client.handle.clone());
+            let launched = client.launch.run(
+                move || starting.update(|s, _| s.link = Link::Starting),
+                move |line| exited.update(move |s, _| s.link = Link::Failed(line)),
+            );
+            match launched {
+                Err(line) => client.handle.update(move |s, _| s.link = Link::Failed(line)),
+                Ok(()) if !client.watching.swap(true, Ordering::Relaxed) => {
+                    let handle = client.handle.clone();
+                    client.conn.clone().watch(move |feed| handle.update(move |s, tx| s.feed(feed, tx)));
+                }
+                Ok(()) => {}
+            }
+        });
     }
 
     fn call<T: DeserializeOwned + Send + 'static>(&self, command: Command, done: impl FnOnce(&mut App, Result<T, String>, &mut Tx) + Send + 'static) {
@@ -65,6 +88,11 @@ pub struct App {
     pub selected: Option<String>,
     pub picking: Option<Vec<String>>,
     pub routines: bool,
+    pub settings: bool,
+    pub workspace: TextEdit,
+    pub memory: TextEdit,
+    pub setting_error: Option<(SettingKey, String)>,
+    pub model_picker: ComboboxState,
     pub strip: Strip,
     pub denying: Option<String>,
     pub deny_note: TextEdit,
@@ -83,6 +111,11 @@ impl App {
             selected: None,
             picking: None,
             routines: false,
+            settings: false,
+            workspace: TextEdit::new(""),
+            memory: TextEdit::new(""),
+            setting_error: None,
+            model_picker: ComboboxState::default(),
             strip: Strip::Closed,
             denying: None,
             deny_note: TextEdit::new(""),
@@ -116,7 +149,7 @@ impl App {
                 self.selected = self.selected.take().filter(|id| self.model.thread(id).is_some());
                 match self.selected.clone() {
                     Some(id) => self.fetch_history(id, false),
-                    None if self.picking.is_none() && !self.routines => {
+                    None if self.picking.is_none() && !self.routines && !self.settings => {
                         if let Some(first) = self.model.threads_by_activity().first().map(|t| t.id.clone()) {
                             self.select(first, tx);
                         }
@@ -131,6 +164,9 @@ impl App {
                 {
                     tx.focus_when_shown(format!("ask/{id}/allow"), true);
                 }
+                if let Event::Settings { settings } = &event {
+                    self.sync_fields(settings);
+                }
                 let gone = matches!(&event, Event::Thread { thread_id, thread: None } if self.selected.as_ref() == Some(thread_id));
                 self.model.apply(event);
                 if gone {
@@ -140,7 +176,9 @@ impl App {
             }
             Feed::Down(reason) => {
                 self.model.lost();
-                self.link = Link::Down(reason);
+                if !matches!(self.link, Link::Failed(_)) {
+                    self.link = Link::Down(reason);
+                }
             }
         }
     }
@@ -159,9 +197,17 @@ impl App {
         }
     }
 
+    pub fn relaunch(&mut self) {
+        self.link = Link::Connecting;
+        if let Some(client) = &self.client {
+            client.start();
+        }
+    }
+
     pub fn select(&mut self, id: String, tx: &mut Tx) {
         self.picking = None;
         self.routines = false;
+        self.settings = false;
         self.strip = Strip::Closed;
         self.denying = None;
         self.loading_older = false;
@@ -172,6 +218,7 @@ impl App {
 
     pub fn new_chat(&mut self, tx: &mut Tx) {
         self.routines = false;
+        self.settings = false;
         self.picking = Some(Vec::new());
         tx.focus("new-chat/bots", true);
     }
@@ -193,12 +240,91 @@ impl App {
 
     pub fn open_routines(&mut self, tx: &mut Tx) {
         self.picking = None;
+        self.settings = false;
         self.routines = true;
         tx.focus("routines/back", true);
     }
 
     pub fn close_routines(&mut self) {
         self.routines = false;
+    }
+
+    pub fn open_settings(&mut self, tx: &mut Tx) {
+        self.picking = None;
+        self.routines = false;
+        self.settings = true;
+        self.setting_error = None;
+        let current = self.model.settings.clone().unwrap_or_default();
+        self.workspace = TextEdit::new(current.workspace);
+        self.memory = TextEdit::new(current.memory);
+        tx.focus("settings/workspace", true);
+    }
+
+    pub fn close_settings(&mut self) {
+        self.settings = false;
+        self.model_picker.close();
+    }
+
+    fn sync_fields(&mut self, next: &Settings) {
+        let current = self.model.settings.clone().unwrap_or_default();
+        if self.workspace.text == current.workspace {
+            self.workspace = TextEdit::new(next.workspace.as_str());
+        }
+        if self.memory.text == current.memory {
+            self.memory = TextEdit::new(next.memory.as_str());
+        }
+    }
+
+    pub fn save_setting(&mut self, key: SettingKey) {
+        let value = match key {
+            SettingKey::Workspace => self.workspace.text.trim().to_string(),
+            SettingKey::Memory => self.memory.text.trim().to_string(),
+            SettingKey::Model => return,
+        };
+        self.set(key, value);
+    }
+
+    pub fn choose_model(&mut self, id: &str) {
+        self.set(SettingKey::Model, id.to_string());
+    }
+
+    pub fn choose_workspace(&mut self, tx: &mut Tx) {
+        let directory = Some(PathBuf::from(self.workspace.text.trim())).filter(|p| p.is_dir());
+        let options = FileDialogOptions { title: "Choose the workspace folder".into(), directory, ..FileDialogOptions::default() };
+        tx.open_folder(options, |s: &mut App, result, _: &mut Tx| match result {
+            Ok(Some(path)) => {
+                s.workspace = TextEdit::new(path.to_string_lossy());
+                s.save_setting(SettingKey::Workspace);
+            }
+            Ok(None) => {}
+            Err(error) => s.setting_error = Some((SettingKey::Workspace, error.to_string())),
+        });
+    }
+
+    fn set(&mut self, key: SettingKey, value: String) {
+        if let Some(client) = &self.client {
+            client.call(Command::Set { key, value }, move |s: &mut App, result, _: &mut Tx| s.setting_saved(key, result));
+        }
+    }
+
+    pub fn setting_saved(&mut self, key: SettingKey, result: Result<Settings, String>) {
+        match result {
+            Ok(settings) => {
+                self.setting_error = None;
+                self.sync_fields(&settings);
+                match key {
+                    SettingKey::Workspace => self.workspace = TextEdit::new(settings.workspace.as_str()),
+                    SettingKey::Memory => self.memory = TextEdit::new(settings.memory.as_str()),
+                    SettingKey::Model => {}
+                }
+                self.model.settings = Some(settings);
+            }
+            Err(error) => self.setting_error = Some((key, error)),
+        }
+    }
+
+    pub fn setting_error(&self, key: SettingKey) -> Option<&str> {
+        self.setting_error.as_ref().filter(|(k, _)| *k == key).map(|(_, e)| e.as_str())
     }
 
     pub fn toggle_routine(&mut self, routine_id: &str) {
@@ -376,23 +502,48 @@ pub fn on_key(s: &mut App, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.open_routines(tx);
         return true;
     }
+    if key.is_command(',') {
+        s.open_settings(tx);
+        return true;
+    }
     false
 }
 
-fn banner(reason: &str, t: &Theme) -> El {
-    row()
-        .key("banner")
-        .role("status")
-        .label(reason.to_string())
-        .w_full()
-        .min_h(36.0)
-        .px(GUTTER)
-        .py(8.0)
-        .center()
+fn banner(link: &Link, t: &Theme) -> Option<El> {
+    let (reason, retry) = match link {
+        Link::Connecting | Link::Up => return None,
+        Link::Starting => (STARTING, false),
+        Link::Down(reason) => (reason.as_str(), false),
+        Link::Failed(reason) => (reason.as_str(), true),
+    };
+    let mark = if *link == Link::Starting {
+        Spinner::new().size(12.0).color(t.muted).build(&t.k).a11y_hidden()
+    } else {
+        el().size(6.0, 6.0).radius(3.0).fill(t.k.c.warning.icon).a11y_hidden()
+    };
+    let line = row()
+        .shrink()
+        .min_w(0.0)
+        .center_y()
         .gap(8.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.line)
-        .child(el().size(6.0, 6.0).radius(3.0).fill(t.k.c.warning.icon).a11y_hidden())
-        .child(text(reason.to_string()).font(t.small).color(t.muted).wrap().shrink().a11y_hidden())
+        .child(mark)
+        .child(text(reason.to_string()).font(t.small).color(t.muted).wrap().shrink().a11y_hidden());
+    let retry = retry.then(|| chat::button("Retry", ButtonVariant::Ghost).on_press(|s: &mut App| s.relaunch()).build(&t.k).key("banner/retry"));
+    Some(
+        row()
+            .key("banner")
+            .role("status")
+            .label(reason.to_string())
+            .w_full()
+            .min_h(36.0)
+            .px(GUTTER)
+            .py(4.0)
+            .center()
+            .gap(12.0)
+            .border_sides([0.0, 0.0, 1.0, 0.0], t.line)
+            .child(line)
+            .children(retry),
+    )
 }
 
 fn placeholder(t: &Theme, line: &str, action: Option<El>) -> El {
@@ -427,6 +578,14 @@ pub fn empty_note(key: &str, title: &str, line: &str, t: &Theme) -> El {
         .child(text(line.to_string()).font(t.small).color(t.muted).wrap().w_full())
 }
 
+pub fn framed(e: El, t: &Theme) -> El {
+    e.w_full().px(14.0).py(12.0).radius(t.k.radius.lg).border(1.0, t.edge)
+}
+
+pub fn quiet_error(key: &str, error: &str, t: &Theme) -> El {
+    text(error.to_string()).key(key.to_string()).role("alert").font(t.small).color(t.k.c.danger.fg).wrap().w_full()
+}
+
 pub fn panel(t: &Theme, edge: Color) -> El {
     col().w_full().padding(CARD_PADDING).gap(10.0).radius(t.k.radius.lg).fill(t.card).border(1.0, edge)
 }
@@ -439,18 +598,26 @@ pub fn actions(buttons: impl IntoIterator<Item = El>) -> El {
     row().gap(STACK_GAP).center_y().children(buttons)
 }
 
-fn main_pane(s: &App, t: &Theme) -> El {
+fn main_pane(s: &App, t: &Theme, layer: &mut Vec<El>) -> El {
     if let Some(picked) = &s.picking {
         return col().w_full().grow(1.0).min_h(0.0).child(new_chat::view(s, picked, t)).child(composer::view(s, t));
     }
     if s.routines {
         return routines::view(s, t);
     }
+    if s.settings {
+        return settings::view(s, t, layer);
+    }
     if let Some(thread) = s.selected.as_deref().and_then(|id| s.model.thread(id)) {
         return col().w_full().grow(1.0).min_h(0.0).child(chat::view(s, thread, t)).child(composer::view(s, t));
     }
-    if s.link == Link::Connecting {
-        return placeholder(t, "Connecting to the core…", None);
+    match s.link {
+        Link::Connecting => return placeholder(t, "Connecting to the core…", None),
+        Link::Starting | Link::Failed(_) => return col().key("placeholder").w_full().grow(1.0),
+        Link::Up | Link::Down(_) => {}
+    }
+    if s.model.needs_model() {
+        return settings::setup(s, t, layer);
     }
     if s.model.threads.is_empty() {
         return placeholder(t, "No chats yet. Start one with a bot.", Some(sidebar::new_chat_button(t, "new-chat-empty")));
@@ -460,10 +627,7 @@ fn main_pane(s: &App, t: &Theme) -> El {
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let t = theme::theme(cx.system_dark());
-    let down = match &s.link {
-        Link::Down(reason) => Some(banner(reason, &t)),
-        Link::Connecting | Link::Up => None,
-    };
+    let mut layer = Vec::new();
     let main = col()
         .key("main")
         .grow(1.0)
@@ -472,7 +636,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .h_full()
         .min_h(0.0)
         .fill(t.page)
-        .children(down)
-        .child(main_pane(s, &t));
-    row().key("root").w_full().h_full().fill(t.page).child(sidebar::view(s, &t)).child(main)
+        .children(banner(&s.link, &t))
+        .child(main_pane(s, &t, &mut layer));
+    rune_kit::root(row().key("root").w_full().h_full().fill(t.page).child(sidebar::view(s, &t)).child(main), layer)
 }

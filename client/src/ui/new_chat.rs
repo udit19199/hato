@@ -3,7 +3,7 @@ use rune_kit::{ButtonVariant, Checkbox};
 
 use super::chat::button;
 use super::theme::{GUTTER, READING_WIDTH, STACK_GAP, Theme};
-use super::{App, empty_note, page_header};
+use super::{App, empty_note, framed, page_header};
 
 pub fn view(s: &App, picked: &[String], t: &Theme) -> El {
     let bots = col()
@@ -15,13 +15,8 @@ pub fn view(s: &App, picked: &[String], t: &Theme) -> El {
         .gap(STACK_GAP)
         .children(s.model.bots.iter().map(|bot| {
             let id = bot.id.clone();
-            row()
+            framed(row(), t)
                 .key(format!("bot-row/{}", bot.id))
-                .w_full()
-                .px(14.0)
-                .py(12.0)
-                .radius(t.k.radius.lg)
-                .border(1.0, t.edge)
                 .child(
                     Checkbox::new(picked.contains(&bot.id))
                         .label(bot.id.clone())

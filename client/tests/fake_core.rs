@@ -65,6 +65,10 @@ fn serve(stream: UnixStream, listeners: Listeners, snapshot: Value) {
                 listeners.lock().expect("lock").push(out.try_clone().expect("clone"));
             }
             Some("snapshot") => write(&mut out, json!({"id": id, "ok": true, "result": snapshot})),
+            Some("settings") => {
+                let settings = json!({"workspace": "/w", "model": "faux/m", "memory": "", "stateDir": "/s", "models": [{"id": "faux/m", "name": "m"}]});
+                write(&mut out, json!({"id": id, "ok": true, "result": settings}));
+            }
             Some("stop") => {}
             Some("send") => {
                 let sent = json!({"id": "m1", "threadId": "t1", "seq": 1, "episodeId": "e1", "author": {"kind": "user"},
@@ -132,6 +136,11 @@ fn connect_snapshot_send_and_stream_end_in_the_right_model() {
         _ => panic!("the first feed is the snapshot"),
     }
     assert_eq!(model.thread("t1").map(|t| t.title.as_str()), Some("Trip"));
+    match next(&feeds) {
+        Feed::Event(event @ Event::Settings { .. }) => model.apply(event),
+        _ => panic!("settings follow the snapshot"),
+    }
+    assert_eq!(model.model_name(), Some("m"));
 
     let sent: Message = conn.request(Command::Send { thread_id: "t1".into(), text: "Hi".into() }).expect("send answers");
     model.receive(sent);

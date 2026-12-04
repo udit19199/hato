@@ -14,6 +14,14 @@ pub fn new_chat_button(t: &Theme, key: &str) -> El {
         .key(key.to_string())
 }
 
+fn settings_line(s: &App) -> String {
+    match (s.model.model_name(), s.model.needs_model()) {
+        (Some(name), _) => name.to_string(),
+        (None, true) => "Pick a model".into(),
+        (None, false) => "Workspace and model".into(),
+    }
+}
+
 fn row_look(item: SidebarRow, selected: bool, t: &Theme) -> El {
     let built = item.height(46.0).subtitle_color(t.muted).selected(selected).build(&t.k);
     if selected { built.fill(t.page).border(1.0, t.line) } else { built }
@@ -35,7 +43,14 @@ pub fn view(s: &App, t: &Theme) -> El {
         t,
     )
     .key("routines-row");
-    let mut sidebar = Sidebar::new().label("Chats").header(header).header_padding(0.0, 4.0).footer(routines);
+    let settings = row_look(
+        SidebarRow::new("Settings").subtitle(settings_line(s)).on_select(|s: &mut App, tx: &mut Tx| s.open_settings(tx)),
+        s.settings,
+        t,
+    )
+    .key("settings-row");
+    let footer = col().w_full().gap(2.0).child(routines).child(settings);
+    let mut sidebar = Sidebar::new().label("Chats").header(header).header_padding(0.0, 4.0).footer(footer);
     if threads.is_empty() {
         sidebar = sidebar.child(row().key("no-chats").w_full().px(8.0).py(6.0).child(text("No chats yet").font(t.small).color(t.muted)));
     }
@@ -45,7 +60,7 @@ pub fn view(s: &App, t: &Theme) -> El {
         if s.model.is_running(&thread.id) {
             item = item.status(RowStatus::Busy);
         }
-        let selected = s.picking.is_none() && !s.routines && s.selected.as_deref() == Some(thread.id.as_str());
+        let selected = s.picking.is_none() && !s.routines && !s.settings && s.selected.as_deref() == Some(thread.id.as_str());
         sidebar = sidebar.child(row_look(item, selected, t).key(format!("thread/{}", thread.id)));
     }
     col()

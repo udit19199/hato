@@ -3,22 +3,17 @@ use rune_kit::{ButtonVariant, Switch};
 
 use super::chat::button;
 use super::theme::{GUTTER, READING_WIDTH, STACK_GAP, Theme};
-use super::{App, empty_note, page_header};
+use super::{App, empty_note, framed, page_header};
 use crate::protocol::Routine;
 
 fn item(routine: &Routine, t: &Theme) -> El {
     let (toggle, run) = (routine.id.clone(), routine.id.clone());
-    row()
+    framed(row(), t)
         .key(format!("routine/{}", routine.id))
         .role("group")
         .label(routine.id.clone())
-        .w_full()
-        .px(14.0)
-        .py(12.0)
         .gap(12.0)
         .center_y()
-        .radius(t.k.radius.lg)
-        .border(1.0, t.edge)
         .child(
             col()
                 .grow(1.0)

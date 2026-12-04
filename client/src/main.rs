@@ -1,7 +1,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use hato::conn::{Conn, REPLY_TIMEOUT, socket_path};
+use hato::conn::{Conn, REPLY_TIMEOUT};
+use hato::launch::Launch;
 use hato::ui::{self, App, Client};
 use rune::AppSpec;
 
@@ -18,13 +19,14 @@ fn main() {
         }
         return;
     }
-    let conn = Arc::new(Conn::new(&socket_path(flag(&args, "--socket")), REPLY_TIMEOUT));
+    let launch = Launch::from_process(flag(&args, "--socket"), flag(&args, "--core"), flag(&args, "--node"));
+    let conn = Arc::new(Conn::new(&launch.socket, REPLY_TIMEOUT));
     let app = rune::App::new(AppSpec {
         min_size: Some((640.0, 420.0)),
         on_key: Some(ui::on_key),
         ..AppSpec::new("Hato", (1100.0, 720.0), || App::new(None), ui::view)
     });
-    let client = Client::new(conn, app.handle());
+    let client = Client::new(conn, launch, app.handle());
     let starter = client.clone();
     app.init(move || App::new(Some(client))).on_ready(move |_| starter.start()).run();
 }

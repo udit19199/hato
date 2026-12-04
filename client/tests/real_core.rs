@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use hato::conn::{Conn, Feed, REPLY_TIMEOUT};
 use hato::model::Model;
-use hato::protocol::{Author, Command, Created, Message, Mode, Routine, Thread};
+use hato::protocol::{Author, Command, Created, Message, Mode, Routine, SettingKey, Settings, Thread};
 
 struct Core {
     child: Child,
@@ -168,4 +168,23 @@ fn the_client_drives_the_real_core() {
 
     bot_file(&core.dir.join("workspace/.agents/bots"), "gamma", "third");
     pump(&feeds, &mut model, |m| m.bots.iter().any(|b| b.id == "gamma"));
+
+    let settings: Settings = conn.request(Command::Settings).expect("read settings");
+    assert_eq!(model.settings.as_ref(), Some(&settings));
+    assert_eq!(settings.model, "faux/m");
+    assert_eq!(PathBuf::from(&settings.workspace), core.dir.join("workspace"));
+    assert_eq!(PathBuf::from(&settings.state_dir), core.dir.join("state"));
+    assert!(settings.models.iter().any(|m| m.id == "faux/m"));
+    let refused = conn.request::<Settings>(Command::Set { key: SettingKey::Model, value: "faux/nope".into() });
+    assert_eq!(refused, Err("Unknown model \"faux/nope\".".to_string()));
+    let other = core.dir.join("other");
+    std::fs::create_dir_all(other.join(".agents/bots")).expect("other workspace");
+    bot_file(&other.join(".agents/bots"), "delta", "fourth");
+    let moved: Settings = conn.request(Command::Set { key: SettingKey::Workspace, value: other.to_string_lossy().into_owned() }).expect("set workspace");
+    assert_eq!(PathBuf::from(&moved.workspace), other);
+    pump(&feeds, &mut model, |m| m.settings.as_ref().is_some_and(|s| s.workspace == moved.workspace) && m.bots.iter().map(|b| b.id.as_str()).eq(["delta"]));
+    let next = settings.models.iter().find(|m| m.id != "faux/m").expect("a second model").clone();
+    let changed: Settings = conn.request(Command::Set { key: SettingKey::Model, value: next.id.clone() }).expect("set the model");
+    assert_eq!(changed.model, next.id);
+    pump(&feeds, &mut model, |m| m.model_name() == Some(next.name.as_str()));
 }

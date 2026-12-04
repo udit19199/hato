@@ -5,9 +5,10 @@ use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer, write_png};
 use rune::{ElementInfo, Env, Runtime};
 use serde_json::json;
 
-use crate::model::{Run, RunError, ToolUse};
 use crate::conn::DOWN;
-use crate::protocol::{Ask, Author, Bot, Message, MessageKind, Mode, Routine, Snapshot, Thread};
+use crate::launch::NO_NODE;
+use crate::model::{Run, RunError, ToolUse};
+use crate::protocol::{Ask, Author, Bot, Message, MessageKind, Mode, ModelChoice, Routine, SettingKey, Settings, Snapshot, Thread};
 use crate::ui::{self, App, Link, Strip};
 
 const SIZE: (f32, f32) = (1100.0, 720.0);
@@ -49,6 +50,24 @@ fn said(thread_id: &str, seq: u64, author: Author, text: &str) -> Message {
     }
 }
 
+fn choice(id: &str, name: &str) -> ModelChoice {
+    ModelChoice { id: id.into(), name: name.into() }
+}
+
+pub fn sample_settings(model: &str) -> Settings {
+    Settings {
+        workspace: "/Users/sam/Hato".into(),
+        model: model.into(),
+        memory: String::new(),
+        state_dir: "/Users/sam/Library/Application Support/Hato".into(),
+        models: vec![
+            choice("anthropic/claude-haiku-4-5", "Claude Haiku 4.5"),
+            choice("anthropic/claude-sonnet-4-5", "Claude Sonnet 4.5"),
+            choice("openai/gpt-5-mini", "GPT-5 mini"),
+        ],
+    }
+}
+
 fn scout() -> Author {
     Author::Bot { bot_id: "scout".into() }
 }
@@ -70,6 +89,7 @@ pub fn chat() -> App {
         ],
         ..Snapshot::default()
     });
+    s.model.settings = Some(sample_settings("anthropic/claude-haiku-4-5"));
     s.model.history(
         "t1",
         vec![
@@ -115,6 +135,40 @@ pub fn empty() -> App {
     let mut s = App::new(None);
     s.link = Link::Up;
     s.model.load(Snapshot { bots: vec![bot("scout", "Finds things on the web and in your files.")], ..Snapshot::default() });
+    s.model.settings = Some(sample_settings("anthropic/claude-haiku-4-5"));
+    s
+}
+
+pub fn settings() -> App {
+    let mut s = chat();
+    s.settings = true;
+    s.workspace = rune::TextEdit::new("/Users/sam/Hato");
+    s
+}
+
+pub fn settings_error() -> App {
+    let mut s = settings();
+    s.workspace = rune::TextEdit::new("/Users/sam/Hatoo");
+    s.setting_error = Some((SettingKey::Workspace, "The folder \"/Users/sam/Hatoo\" does not exist.".into()));
+    s
+}
+
+pub fn setup() -> App {
+    let mut s = App::new(None);
+    s.link = Link::Up;
+    s.model.settings = Some(sample_settings(""));
+    s
+}
+
+pub fn starting() -> App {
+    let mut s = App::new(None);
+    s.link = Link::Starting;
+    s
+}
+
+pub fn no_node() -> App {
+    let mut s = App::new(None);
+    s.link = Link::Failed(NO_NODE.into());
     s
 }
 
@@ -231,7 +285,7 @@ fn dump(name: &str, rt: &Runtime<App>, out: &mut String) {
 }
 
 pub fn write(dir: &Path) -> Result<(), String> {
-    let scenes: [Scene; 17] = [
+    let scenes: [Scene; 22] = [
         ("chat", chat, Poke::Still),
         ("streaming", streaming, Poke::Still),
         ("new-chat", new_chat, Poke::Still),
@@ -247,6 +301,11 @@ pub fn write(dir: &Path) -> Result<(), String> {
         ("no-routines", no_routines, Poke::Still),
         ("down", down, Poke::Still),
         ("down-empty", down_empty, Poke::Still),
+        ("settings", settings, Poke::Still),
+        ("settings-error", settings_error, Poke::Still),
+        ("setup", setup, Poke::Still),
+        ("starting", starting, Poke::Still),
+        ("no-node", no_node, Poke::Still),
         ("hover", chat, Poke::Hover("thread/t2")),
         ("focus", chat, Poke::Click("composer-field")),
     ];

@@ -1,6 +1,6 @@
 use hato::conn::Feed;
 use hato::model::RunError;
-use hato::protocol::{Event, Snapshot};
+use hato::protocol::{Event, SettingKey, Snapshot};
 use hato::snapshot;
 use hato::ui::ask::arguments;
 use hato::ui::{self, App, Link, Strip};
@@ -233,6 +233,121 @@ fn an_ask_for_the_open_chat_takes_focus() {
     feed(&mut rt, Feed::Event(elsewhere));
     rt.frame(3.0);
     assert_eq!(focused(&rt).as_deref(), Some("ask/a9/allow"));
+}
+
+fn focused_field(rt: &Runtime<App>) -> Option<String> {
+    rt.elements().into_iter().find(|e| e.focused && e.role == "textbox").and_then(|e| e.label)
+}
+
+fn textbox(rt: &Runtime<App>, label: &str) -> bool {
+    rt.elements().iter().any(|e| e.role == "textbox" && e.label.as_deref() == Some(label) && e.focusable)
+}
+
+fn typed(rt: &Runtime<App>, key: &str) -> Option<String> {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).and_then(|e| e.text)
+}
+
+#[test]
+fn settings_open_from_the_sidebar_and_the_shortcut_take_focus_and_close_on_escape() {
+    let mut rt = mount(snapshot::chat());
+    assert_eq!(named(&rt, "settings-row"), Some(("listitem", "Settings, Claude Haiku 4.5".into())));
+    press(&mut rt, "settings-row");
+    rt.frame(2.0);
+    assert!(read(&mut rt, |s| s.settings));
+    assert_eq!(focused_field(&rt).as_deref(), Some("Workspace folder"));
+    assert_eq!(read(&mut rt, |s| s.workspace.text.clone()), "/Users/sam/Hato");
+    escape(&mut rt);
+    assert!(!read(&mut rt, |s| s.settings));
+    let mut s = snapshot::chat();
+    let mut tx = Tx::default();
+    let comma = KeyEvent { key: Key::Command(','), mods: rune::Mods { cmd: true, ..Default::default() } };
+    assert!(ui::on_key(&mut s, &comma, &mut tx));
+    assert!(s.settings && s.picking.is_none() && !s.routines);
+    s.open_routines(&mut tx);
+    assert!(!s.settings);
+}
+
+#[test]
+fn every_settings_control_has_a_role_and_a_label() {
+    let rt = mount(snapshot::settings());
+    assert_eq!(named(&rt, "settings"), Some(("region", "Settings".into())));
+    assert_eq!(named(&rt, "settings/back"), Some(("button", "Back".into())));
+    assert!(textbox(&rt, "Workspace folder"));
+    assert_eq!(named(&rt, "settings/workspace/save"), Some(("button", "Save".into())));
+    assert_eq!(named(&rt, "settings/workspace/choose"), Some(("button", "Choose…".into())));
+    assert!(textbox(&rt, "Memory folder"));
+    assert!(rt.elements().iter().any(|e| e.role == "combobox" && e.label.as_deref() == Some("Model")));
+    assert_eq!(named(&rt, "settings/state"), Some(("text", "State folder: /Users/sam/Library/Application Support/Hato".into())));
+    assert_eq!(named(&rt, "settings/bots"), Some(("text", "Bots loaded: 3".into())));
+}
+
+#[test]
+fn a_failed_set_shows_under_its_field_and_keeps_the_typed_text() {
+    let mut rt = mount(snapshot::settings());
+    rt.update(|s, _| {
+        s.workspace = rune::TextEdit::new("/nowhere");
+        s.setting_saved(SettingKey::Workspace, Err("The folder \"/nowhere\" does not exist.".into()));
+    });
+    rt.frame(1.0);
+    assert_eq!(typed(&rt, "settings/workspace-group/error").as_deref(), Some("The folder \"/nowhere\" does not exist."));
+    assert_eq!(named(&rt, "settings/workspace-group/error").map(|(role, _)| role), Some("alert"));
+    assert_eq!(read(&mut rt, |s| s.workspace.text.clone()), "/nowhere");
+    assert!(rt.find("settings/memory-group/error").is_none());
+    let mut fixed = snapshot::sample_settings("anthropic/claude-haiku-4-5");
+    fixed.workspace = "/Users/sam/Work".into();
+    rt.update(move |s, _| s.setting_saved(SettingKey::Workspace, Ok(fixed)));
+    rt.frame(2.0);
+    assert!(rt.find("settings/workspace-group/error").is_none());
+    assert_eq!(read(&mut rt, |s| (s.workspace.text.clone(), s.model.settings.as_ref().map(|x| x.workspace.clone()))), ("/Users/sam/Work".to_string(), Some("/Users/sam/Work".to_string())));
+}
+
+#[test]
+fn a_settings_event_updates_untouched_fields_only() {
+    let mut s = snapshot::settings();
+    s.memory = rune::TextEdit::new("/typed");
+    let mut next = snapshot::sample_settings("openai/gpt-5-mini");
+    next.workspace = "/elsewhere".into();
+    let mut tx = Tx::default();
+    s.feed(Feed::Event(Event::Settings { settings: next }), &mut tx);
+    assert_eq!((s.workspace.text.as_str(), s.memory.text.as_str()), ("/elsewhere", "/typed"));
+    assert_eq!(s.model.model_name(), Some("GPT-5 mini"));
+}
+
+#[test]
+fn choose_opens_a_folder_dialog_and_takes_the_answer() {
+    let mut rt = mount(snapshot::settings());
+    press(&mut rt, "settings/workspace/choose");
+    assert_eq!(rt.file_dialog().map(|(kind, _)| kind), Some(rune::FileDialogKind::Folder));
+    rt.resolve_file_dialog(Some("/Users/sam/Work".into())).expect("a dialog is open");
+    rt.frame(2.0);
+    assert_eq!(read(&mut rt, |s| s.workspace.text.clone()), "/Users/sam/Work");
+}
+
+#[test]
+fn with_no_model_the_main_pane_asks_for_one() {
+    let rt = mount(snapshot::setup());
+    assert_eq!(named(&rt, "setup"), Some(("region", "Set up".into())));
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Pick a model to start.")));
+    assert!(rt.elements().iter().any(|e| e.role == "combobox" && e.label.as_deref() == Some("Model")));
+    assert_eq!(typed(&rt, "setup/bots").as_deref(), Some("Bots are Markdown files in /Users/sam/Hato/.agents/bots."));
+    let mut with_bots = snapshot::setup();
+    with_bots.model.bots = snapshot::chat().model.bots;
+    assert!(mount(with_bots).find("setup/bots").is_none());
+    assert!(mount(snapshot::empty()).find("setup").is_none());
+}
+
+#[test]
+fn launch_failures_show_one_line_with_retry() {
+    let rt = mount(snapshot::starting());
+    assert_eq!(named(&rt, "banner"), Some(("status", "Starting Hato…".into())));
+    assert!(rt.find("banner/retry").is_none());
+    let mut rt = mount(snapshot::no_node());
+    assert_eq!(named(&rt, "banner"), Some(("status", hato::launch::NO_NODE.into())));
+    assert_eq!(named(&rt, "banner/retry"), Some(("button", "Retry".into())));
+    feed(&mut rt, Feed::Down("Core is not running.".into()));
+    assert_eq!(read(&mut rt, |s| s.link.clone()), Link::Failed(hato::launch::NO_NODE.into()));
+    press(&mut rt, "banner/retry");
+    assert_eq!(read(&mut rt, |s| s.link.clone()), Link::Connecting);
 }
 
 #[test]

@@ -32,18 +32,6 @@ pub struct Conn {
     next_id: AtomicU64,
 }
 
-pub fn socket_path(arg: Option<String>) -> PathBuf {
-    if let Some(path) = arg.or_else(|| std::env::var("HATO_SOCKET").ok()) {
-        return PathBuf::from(path);
-    }
-    let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
-    if cfg!(target_os = "macos") {
-        return home.join("Library/Application Support/Hato/control.sock");
-    }
-    let state = std::env::var("XDG_STATE_HOME").map(PathBuf::from).unwrap_or_else(|_| home.join(".local/state"));
-    state.join("hato/control.sock")
-}
-
 fn send_line(stream: &mut UnixStream, request: &Request) -> std::io::Result<()> {
     let mut line = serde_json::to_vec(request)?;
     line.push(b'\n');
@@ -112,6 +100,7 @@ impl Conn {
             return Err(response.error.unwrap_or_else(|| DOWN.to_string()));
         }
         on(Feed::Up(self.request(Command::Snapshot)?));
+        on(Feed::Event(Event::Settings { settings: self.request(Command::Settings)? }));
         let mut line = String::new();
         let mut warned = false;
         loop {
