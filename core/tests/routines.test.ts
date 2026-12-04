@@ -1,9 +1,10 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Scheduler, loadRoutine, loadRoutines, missedSlots, nextFire, type Routine, type Schedule } from "../src/routines.ts";
+import { tempDir } from "./helpers.ts";
 import type { RoutineOutcome, Store } from "../src/domain.ts";
 
 class MemoryStore implements Store {
@@ -162,13 +163,8 @@ async function flush(): Promise<void> {
   await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
-function withDir(run: (dir: string) => void): void {
-  const dir = mkdtempSync(join(tmpdir(), "hato-routines-"));
-  try {
-    run(dir);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+function withDir(t: TestContext, run: (dir: string) => void): void {
+  run(tempDir(t, "hato-rtn-"));
 }
 
 function writeRoutine(dir: string, file: string, text: string): string {
@@ -177,8 +173,8 @@ function writeRoutine(dir: string, file: string, text: string): string {
   return path;
 }
 
-test("loadRoutine fills the defaults", () => {
-  withDir((dir) => {
+test("loadRoutine fills the defaults", (t) => {
+  withDir(t, (dir) => {
     const path = writeRoutine(
       dir,
       "morning.md",
@@ -210,8 +206,8 @@ test("loadRoutine fills the defaults", () => {
   });
 });
 
-test("loadRoutine applies the optional fields", () => {
-  withDir((dir) => {
+test("loadRoutine applies the optional fields", (t) => {
+  withDir(t, (dir) => {
     const path = writeRoutine(
       dir,
       "nightly.md",
@@ -240,8 +236,8 @@ test("loadRoutine applies the optional fields", () => {
   });
 });
 
-test("loadRoutine reports each invalid field", () => {
-  withDir((dir) => {
+test("loadRoutine reports each invalid field", (t) => {
+  withDir(t, (dir) => {
     const head = (name: string, hato: string) =>
       [
         "---",
@@ -325,8 +321,8 @@ test("loadRoutine reports each invalid field", () => {
   });
 });
 
-test("loadRoutines loads a folder and reports one error per bad file", () => {
-  withDir((dir) => {
+test("loadRoutines loads a folder and reports one error per bad file", (t) => {
+  withDir(t, (dir) => {
     writeRoutine(
       dir,
       "good.md",

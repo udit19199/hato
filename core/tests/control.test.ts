@@ -2,9 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { connect } from "node:net";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
@@ -26,6 +25,7 @@ import type {
 } from "../src/domain.ts";
 import { controlTools, type ControlCaller } from "../src/control.ts";
 import { serveControl } from "../src/socket.ts";
+import { tempDir } from "./helpers.ts";
 
 class FakeStore implements Store {
   threads = new Map<string, Thread>();
@@ -407,7 +407,7 @@ async function openClient(path: string) {
 
 test("the socket serves threads, send, create, read and events over a 0600 file", async (t) => {
   const { host, desk, plans } = setup();
-  const dir = mkdtempSync(join(tmpdir(), "hato-control-"));
+  const dir = tempDir(t, "hato-ctl-");
   const path = join(dir, "control.sock");
   const server = serveControl(host, path);
   t.after(() => server.close());
@@ -480,9 +480,9 @@ test("the socket serves threads, send, create, read and events over a 0600 file"
   assert.ok(listed.some((thread) => thread.id === desk.id));
 });
 
-test("close removes the socket file", async () => {
+test("close removes the socket file", async (t) => {
   const { host } = setup();
-  const dir = mkdtempSync(join(tmpdir(), "hato-control-"));
+  const dir = tempDir(t, "hato-ctl-");
   const path = join(dir, "control.sock");
   const server = serveControl(host, path);
   await ready(path);

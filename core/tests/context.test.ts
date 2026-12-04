@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { HATO_RULES, contextSections, hatoRules, pathIsPrivate } from "../src/context.ts";
+import { tempDir } from "./helpers.ts";
 import type { Thread } from "../src/domain.ts";
 
 const thread: Thread = {
@@ -22,8 +23,8 @@ const thread: Thread = {
 
 const now = new Date("2026-11-27T03:32:00Z");
 
-function workspace(): { dir: string; memoryDir: string; stateFile: string } {
-  const dir = mkdtempSync(join(tmpdir(), "hato-context-"));
+function workspace(t: TestContext): { dir: string; memoryDir: string; stateFile: string } {
+  const dir = tempDir(t, "hato-ctx-");
   return { dir, memoryDir: join(dir, "memory"), stateFile: join(dir, ".agents", "state", "nami.md") };
 }
 
@@ -35,8 +36,8 @@ test("rules name both paths", () => {
   assert.doesNotMatch(text, /\{memory_dir\}/);
 });
 
-test("memory is capped at 4 KB and says grep reaches the rest", () => {
-  const { memoryDir, stateFile } = workspace();
+test("memory is capped at 4 KB and says grep reaches the rest", (t) => {
+  const { memoryDir, stateFile } = workspace(t);
   mkdirSync(memoryDir);
   writeFileSync(join(memoryDir, "MEMORY.md"), "# Memory\n" + "- a fact that is fairly long to fill the file quickly\n".repeat(200));
   const { sections, notes } = contextSections({ memoryDir, stateFile, thread, botId: "nami", now, timeZone: "Asia/Kolkata" });
@@ -49,15 +50,15 @@ test("memory is capped at 4 KB and says grep reaches the rest", () => {
   assert.match(notes[0], /cut here/);
 });
 
-test("missing files give no memory or state section", () => {
-  const { memoryDir, stateFile } = workspace();
+test("missing files give no memory or state section", (t) => {
+  const { memoryDir, stateFile } = workspace(t);
   const { sections, notes } = contextSections({ memoryDir, stateFile, thread, botId: "nami", now, timeZone: "Asia/Kolkata" });
   assert.deepEqual(Object.keys(sections), ["thread"]);
   assert.deepEqual(notes, []);
 });
 
-test("a shared thread loads neither memory nor state", () => {
-  const { memoryDir, stateFile } = workspace();
+test("a shared thread loads neither memory nor state", (t) => {
+  const { memoryDir, stateFile } = workspace(t);
   mkdirSync(memoryDir);
   mkdirSync(join(stateFile, ".."), { recursive: true });
   writeFileSync(join(memoryDir, "MEMORY.md"), "# Memory\n- Udit works in Jaipur\n");
@@ -73,8 +74,8 @@ test("a shared thread loads neither memory nor state", () => {
   assert.deepEqual(Object.keys(sections), ["thread"]);
 });
 
-test("sections carry their tags and the thread line has members and local time", () => {
-  const { memoryDir, stateFile } = workspace();
+test("sections carry their tags and the thread line has members and local time", (t) => {
+  const { memoryDir, stateFile } = workspace(t);
   mkdirSync(memoryDir);
   mkdirSync(join(stateFile, ".."), { recursive: true });
   writeFileSync(join(memoryDir, "MEMORY.md"), "# Memory\n- Udit works in Jaipur [source: user; added: 2026-10-04]\n");
@@ -90,14 +91,14 @@ test("sections carry their tags and the thread line has members and local time",
   assert.equal(sections.carry_over, "Priya asked for slots.");
 });
 
-test("no carry_over section without a carry-over", () => {
-  const { memoryDir, stateFile } = workspace();
+test("no carry_over section without a carry-over", (t) => {
+  const { memoryDir, stateFile } = workspace(t);
   const { sections } = contextSections({ memoryDir, stateFile, thread, botId: "nami", now, timeZone: "Asia/Kolkata" });
   assert.equal(sections.carry_over, undefined);
 });
 
-test("the total is capped at 3,000 tokens by cutting memory from the end", () => {
-  const { memoryDir, stateFile } = workspace();
+test("the total is capped at 3,000 tokens by cutting memory from the end", (t) => {
+  const { memoryDir, stateFile } = workspace(t);
   mkdirSync(memoryDir);
   mkdirSync(join(stateFile, ".."), { recursive: true });
   writeFileSync(join(memoryDir, "MEMORY.md"), "# Memory\n" + "- a fact\n".repeat(400));
@@ -110,8 +111,8 @@ test("the total is capped at 3,000 tokens by cutting memory from the end", () =>
   assert.ok(notes.some((n) => /cut here/.test(n)));
 });
 
-test("state is capped at 2 KB", () => {
-  const { memoryDir, stateFile } = workspace();
+test("state is capped at 2 KB", (t) => {
+  const { memoryDir, stateFile } = workspace(t);
   mkdirSync(join(stateFile, ".."), { recursive: true });
   writeFileSync(stateFile, "# Open work\n" + "- an item\n".repeat(400));
   const { sections, notes } = contextSections({ memoryDir, stateFile, thread, botId: "nami", now, timeZone: "Asia/Kolkata" });

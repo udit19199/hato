@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { loadBot } from "../src/bots.ts";
+import { tempDir } from "./helpers.ts";
 
-test("a bot file loads its hato fields and reports a bad one by field path", () => {
-  const dir = mkdtempSync(join(tmpdir(), "hato-bots-"));
+test("a bot file loads its hato fields and reports a bad one by field path", (t) => {
+  const dir = tempDir(t, "hato-bots-");
   const file = (hato: string, body = "You are Mail.") => {
     const path = join(dir, "mail.md");
     writeFileSync(path, `---\nname: mail\ndescription: Mail.\nhato:\n${hato}\n---\n\n${body}\n`);

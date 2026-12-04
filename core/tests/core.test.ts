@@ -1,19 +1,18 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { Bot } from "../src/bots.ts";
 import { CHAIN_RUN_LIMIT, Core, RUN_TOOL_LIMIT } from "../src/core.ts";
 import type { ControlEvent, Message, Store } from "../src/domain.ts";
 import { openStore } from "../src/store.ts";
+import { tempDir } from "./helpers.ts";
 
 type Step = Parameters<ReturnType<typeof fauxProvider>["appendResponses"]>[0][number];
 
-async function makeCore(bots: Bot[], step: Step, store?: Store) {
-  const dir = mkdtempSync(join(tmpdir(), "hato-core-"));
+async function makeCore(t: TestContext, bots: Bot[], step: Step, store?: Store) {
+  const dir = tempDir(t, "hato-core-");
   const faux = fauxProvider({ provider: "faux", models: [{ id: "m", contextWindow: 10_000_000 }], tokensPerSecond: 1e9 });
   const runtime = await ModelRuntime.create({ modelsPath: null, authPath: join(dir, "auth.json"), allowModelNetwork: false });
   runtime.registerNativeProvider(faux.provider);
@@ -27,8 +26,8 @@ async function makeCore(bots: Bot[], step: Step, store?: Store) {
 const bot = (id: string, extra: Partial<Bot> = {}): Bot => ({ id, description: id, tools: [], mcp: {}, instructions: `You are ${id}.`, ...extra });
 const plain: Step = () => fauxAssistantMessage(fauxText("ok"));
 
-test("a user message that names nobody goes to the lead, and an alias wakes its bot", async () => {
-  const core = await makeCore([bot("mail", { mentions: ["inbox"] }), bot("calendar")], plain);
+test("a user message that names nobody goes to the lead, and an alias wakes its bot", async (t) => {
+  const core = await makeCore(t, [bot("mail", { mentions: ["inbox"] }), bot("calendar")], plain);
   core.configureThread("t", { members: ["calendar", "mail"] });
   core.post("t", "user", "what is on today?");
   await core.idle("t");
@@ -39,8 +38,8 @@ test("a user message that names nobody goes to the lead, and an alias wakes its 
   core.dispose();
 });
 
-test("a chain stops waking bots after its run limit and a user message resets it", async () => {
-  const core = await makeCore([bot("alpha"), bot("beta")], plain);
+test("a chain stops waking bots after its run limit and a user message resets it", async (t) => {
+  const core = await makeCore(t, [bot("alpha"), bot("beta")], plain);
   core.configureThread("t", { members: ["alpha", "beta"] });
   core.post("t", "user", "@alpha go");
   await core.idle("t");
@@ -54,9 +53,9 @@ test("a chain stops waking bots after its run limit and a user message resets it
   core.dispose();
 });
 
-test("a run is stopped after its tool call limit", async () => {
+test("a run is stopped after its tool call limit", async (t) => {
   let n = 0;
-  const core = await makeCore([bot("alpha", { tools: ["ls"] })], () => fauxAssistantMessage(fauxToolCall("ls", { path: ".", limit: ++n })));
+  const core = await makeCore(t, [bot("alpha", { tools: ["ls"] })], () => fauxAssistantMessage(fauxToolCall("ls", { path: ".", limit: ++n })));
   core.configureThread("t", { members: ["alpha"] });
   core.post("t", "user", "loop");
   await core.idle("t");
@@ -64,8 +63,8 @@ test("a run is stopped after its tool call limit", async () => {
   core.dispose();
 });
 
-test("code mode is on for every bot", async () => {
-  const core = await makeCore([bot("alpha", { tools: ["read"] }), bot("beta", { tools: undefined })], plain);
+test("code mode is on for every bot", async (t) => {
+  const core = await makeCore(t, [bot("alpha", { tools: ["read"] }), bot("beta", { tools: undefined })], plain);
   core.configureThread("t", { members: ["alpha", "beta"] });
   core.post("t", "user", "@alpha @beta hello");
   await core.idle("t");
@@ -76,10 +75,10 @@ test("code mode is on for every bot", async () => {
   core.dispose();
 });
 
-test("subscribers hear the stored message and every bot list change", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "hato-core-events-"));
+test("subscribers hear the stored message and every bot list change", async (t) => {
+  const dir = tempDir(t, "hato-core-");
   const store = openStore(join(dir, "hato.db"));
-  const core = await makeCore([bot("alpha")], plain, store);
+  const core = await makeCore(t, [bot("alpha")], plain, store);
   const host = core.controlHost();
   const events: ControlEvent[] = [];
   host.subscribe((event) => events.push(event));
@@ -93,11 +92,10 @@ test("subscribers hear the stored message and every bot list change", async () =
   assert.deepEqual(events.at(-1), { type: "bots", threadId: "", bots: [{ id: "alpha", description: "alpha" }, { id: "beta", description: "beta" }] });
   core.dispose();
   store.close();
-  rmSync(dir, { recursive: true });
 });
 
-test("an answer with an unknown decision is refused", async () => {
-  const core = await makeCore([bot("alpha")], plain);
+test("an answer with an unknown decision is refused", async (t) => {
+  const core = await makeCore(t, [bot("alpha")], plain);
   assert.throws(() => core.answer("ask_1", { decision: "yes" as "allow" }), /Unknown decision/);
   core.dispose();
 });

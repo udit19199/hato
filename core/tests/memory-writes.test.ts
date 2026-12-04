@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { createMemoryWriter } from "../src/memory-writes.ts";
+import { tempDir } from "./helpers.ts";
 
 process.env.GIT_CONFIG_GLOBAL = "/dev/null";
 process.env.GIT_CONFIG_SYSTEM = "/dev/null";
@@ -19,16 +19,16 @@ function configure(dir: string): void {
   git(dir, "config", "commit.gpgsign", "false");
 }
 
-function repo(): string {
-  const dir = mkdtempSync(join(tmpdir(), "hato-memory-"));
+function repo(t: TestContext): string {
+  const dir = tempDir(t, "hato-mem-");
   execFileSync("git", ["init", "-b", "main", dir], { encoding: "utf8", stdio: "ignore" });
   configure(dir);
   mkdirSync(join(dir, "memory"));
   return dir;
 }
 
-function withRemote(): { base: string; remote: string; work: string } {
-  const base = mkdtempSync(join(tmpdir(), "hato-memory-"));
+function withRemote(t: TestContext): { base: string; remote: string; work: string } {
+  const base = tempDir(t, "hato-mem-");
   const remote = join(base, "remote.git");
   const work = join(base, "work");
   execFileSync("git", ["init", "--bare", "-b", "main", remote], { encoding: "utf8", stdio: "ignore" });
@@ -48,8 +48,8 @@ function clone(remote: string, dir: string): string {
   return dir;
 }
 
-test("commits the written file with the memory message", async () => {
-  const dir = repo();
+test("commits the written file with the memory message", async (t) => {
+  const dir = repo(t);
   const file = join(dir, "memory", "MEMORY.md");
   writeFileSync(file, "# Memory\n- one\n");
   const writer = createMemoryWriter(join(dir, "memory"));
@@ -58,8 +58,8 @@ test("commits the written file with the memory message", async () => {
   assert.deepEqual(await writer.wrote(file), { committed: false });
 });
 
-test("ten overlapping writes commit in call order with no lost write", async () => {
-  const dir = repo();
+test("ten overlapping writes commit in call order with no lost write", async (t) => {
+  const dir = repo(t);
   const writer = createMemoryWriter(join(dir, "memory"));
   const calls = [];
   for (let i = 0; i < 10; i += 1) {
@@ -76,15 +76,15 @@ test("ten overlapping writes commit in call order with no lost write", async () 
   }
 });
 
-test("a folder outside git reports no commit and no error", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "hato-memory-"));
+test("a folder outside git reports no commit and no error", async (t) => {
+  const dir = tempDir(t, "hato-mem-");
   const file = join(dir, "MEMORY.md");
   writeFileSync(file, "# Memory\n");
   assert.deepEqual(await createMemoryWriter(dir).wrote(file), { committed: false });
 });
 
-test("pulls an upstream change, rebases and pushes", async () => {
-  const { base, remote, work } = withRemote();
+test("pulls an upstream change, rebases and pushes", async (t) => {
+  const { base, remote, work } = withRemote(t);
   const other = clone(remote, join(base, "other"));
   writeFileSync(join(other, "memory", "people.md"), "- Priya is a recruiter\n");
   git(other, "add", ".");
@@ -103,8 +103,8 @@ test("pulls an upstream change, rebases and pushes", async () => {
   assert.equal(git(work, "status", "--porcelain"), "");
 });
 
-test("a rebase conflict comes back with the file names and aborts the rebase", async () => {
-  const { base, remote, work } = withRemote();
+test("a rebase conflict comes back with the file names and aborts the rebase", async (t) => {
+  const { base, remote, work } = withRemote(t);
   const other = clone(remote, join(base, "other"));
   writeFileSync(join(other, "memory", "MEMORY.md"), "# Memory\n- theirs\n");
   git(other, "add", ".");
