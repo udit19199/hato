@@ -253,9 +253,28 @@ export class Core {
   }
 
   setWorkspace(workspace: Workspace, mcpServers: Record<string, McpServerConfig>): void {
+    const previous = this.opts.workspace?.dir;
     this.opts.workspace = workspace;
     this.memoryWriter = createMemoryWriter(workspace.memoryDir);
     this.mcpServers = mcpServers;
+    for (const t of this.threads.values()) {
+      if (t.cwd === previous) t.cwd = workspace.dir;
+    }
+    this.retireSessions(() => true);
+  }
+
+  private retireSessions(match: (botId: string) => boolean): void {
+    for (const t of this.threads.values()) {
+      for (const [id, st] of t.bots) {
+        if (!match(id)) continue;
+        if (st.phase !== "idle") {
+          st.stale = true;
+        } else if (st.session) {
+          st.session.dispose();
+          t.bots.delete(id);
+        }
+      }
+    }
   }
 
   announceSettings(settings: SettingsInfo): void {
@@ -314,7 +333,7 @@ export class Core {
   private send(
     store: Store,
     input: { threadId: string; author: Author; text: string; wake?: boolean; from?: { threadId: string; botId: string } },
-  ): Message {
+  ): { message: Message; started: boolean } {
     const stored = store.thread(input.threadId);
     if (!stored) throw new Error(`No thread "${input.threadId}".`);
     const t = this.thread(stored.id);
@@ -337,7 +356,11 @@ export class Core {
     this.emit({ kind: "thread", thread: stored.id });
     const seq = this.post(stored.id, author, input.text, { wake, kind: input.from ? "handoff" : "chat" });
     if (input.from) this.returns.push({ target: stored.id, from: input.from, afterSeq: seq, firstRun: this.runs.length, wake: input.wake !== false });
-    return this.lastStored!;
+    const started = wake.some((id) => {
+      const st = t.bots.get(id);
+      return st?.phase === "scheduled" || st?.pendingWake === true;
+    });
+    return { message: this.lastStored!, started };
   }
 
   private settleReturns(t: ThreadState): void {
@@ -441,18 +464,7 @@ export class Core {
       if (!replacement || signature(replacement) !== signature(old)) dropped.add(id);
     }
     this.bots = next;
-    for (const t of this.threads.values()) {
-      for (const id of dropped) {
-        const st = t.bots.get(id);
-        if (!st?.session) continue;
-        if (st.phase !== "idle") {
-          st.stale = true;
-          continue;
-        }
-        st.session.dispose();
-        t.bots.delete(id);
-      }
-    }
+    this.retireSessions((id) => dropped.has(id));
     this.emit({ kind: "bots", thread: "", bots: this.botInfo() });
   }
 

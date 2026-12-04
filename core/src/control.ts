@@ -113,19 +113,19 @@ export function searchThreads(
 export function sendToThread(
   host: ControlHost,
   input: { threadId: string; text: string; wake?: boolean; caller?: ControlCaller },
-): { thread: Thread; message: Message } {
+): { thread: Thread; message: Message; started: boolean } {
   host.requireModel();
   const thread = host.store.thread(input.threadId);
   if (!thread) throw new Error(`No thread "${input.threadId}".`);
   checkReach(host, thread, input.caller);
-  const message = host.send({
+  const sent = host.send({
     threadId: thread.id,
     author: input.caller ? { kind: "bot", botId: input.caller.botId } : { kind: "user" },
     text: input.text,
     wake: input.wake,
     from: input.caller ? { threadId: input.caller.threadId, botId: input.caller.botId } : undefined,
   });
-  return { thread, message };
+  return { thread, ...sent };
 }
 
 export function createThread(
@@ -142,7 +142,7 @@ export function createThread(
     from?: { threadId: string; botId: string };
     wake?: boolean;
   },
-): { thread: Thread; message: Message } {
+): { thread: Thread; message: Message; started: boolean } {
   host.requireModel();
   if (input.bots.length === 0) throw new Error(`Name at least one bot. Known bots: ${knownBots(host)}.`);
   checkBots(host, input.bots);
@@ -154,14 +154,14 @@ export function createThread(
     mode: input.mode,
     parentThreadId: input.parentThreadId,
   });
-  const message = host.send({
+  const sent = host.send({
     threadId: thread.id,
     author: input.author,
     text: input.text,
     wake: input.wake,
     from: input.from,
   });
-  return { thread, message };
+  return { thread, ...sent };
 }
 
 function checkReach(host: ControlHost, thread: Thread, caller?: ControlCaller): void {

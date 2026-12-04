@@ -1,10 +1,11 @@
 import type { Readable, Writable } from "node:stream";
 import { createInterface } from "node:readline";
-import { connectCore } from "./client.ts";
+import { connectCore, type Connection } from "./client.ts";
 import { tools, type InputSchema } from "./mcp-tools.ts";
 
 type Id = string | number | null;
-type Request = { id?: Id; method?: string; params?: { name?: string; arguments?: Record<string, unknown>; protocolVersion?: string } };
+type Request = { id?: Id; method?: unknown; params?: unknown };
+type Open = { ended: boolean; connections: Set<Connection> };
 type Response = { result: unknown } | { error: { code: number; message: string } };
 
 const VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -33,30 +34,43 @@ function toolResult(text: string, isError = false): Response {
   return { result: { content: [{ type: "text", text }], isError } };
 }
 
-async function callTool(socketPath: string, params: Request["params"] = {}): Promise<Response> {
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function invalidParams(message: string): Response {
+  return { error: { code: -32602, message } };
+}
+
+async function callTool(socketPath: string, params: unknown, open: Open): Promise<Response> {
+  if (!isObject(params)) return invalidParams("Params must be an object.");
   const tool = tools.find((candidate) => candidate.name === params.name);
-  if (!tool) return { error: { code: -32602, message: `Unknown tool "${params.name}".` } };
+  if (!tool) return invalidParams(`Unknown tool "${String(params.name)}".`);
   const args = params.arguments ?? {};
+  if (!isObject(args)) return invalidParams('"arguments" must be an object.');
   const invalid = validate(tool.inputSchema, args);
   if (invalid) return toolResult(invalid, true);
   const connection = await connectCore(socketPath).catch(() => undefined);
   if (!connection) return toolResult("Hato's core is not running.", true);
+  open.connections.add(connection);
+  if (open.ended) connection.close();
   try {
     return toolResult(await tool.run(connection, args));
   } catch (err) {
     return toolResult(err instanceof Error ? err.message : String(err), true);
   } finally {
+    open.connections.delete(connection);
     connection.close();
   }
 }
 
-async function handle(socketPath: string, request: Request): Promise<Response> {
+async function handle(socketPath: string, request: Request, open: Open): Promise<Response> {
   switch (request.method) {
     case "initialize": {
-      const asked = request.params?.protocolVersion ?? "";
+      const asked = isObject(request.params) ? request.params.protocolVersion : undefined;
       return {
         result: {
-          protocolVersion: VERSIONS.includes(asked) ? asked : VERSIONS[0],
+          protocolVersion: typeof asked === "string" && VERSIONS.includes(asked) ? asked : VERSIONS[0],
           capabilities: { tools: {} },
           serverInfo: { name: "hato", version: "1.0.0" },
         },
@@ -76,28 +90,37 @@ async function handle(socketPath: string, request: Request): Promise<Response> {
         },
       };
     case "tools/call":
-      return callTool(socketPath, request.params);
+      return callTool(socketPath, request.params, open);
     default:
-      return { error: { code: -32601, message: `Unknown method "${request.method}".` } };
+      return { error: { code: -32601, message: `Unknown method "${String(request.method)}".` } };
   }
 }
 
 export function serveMcp(input: Readable, output: Writable, socketPath: string): void {
   const write = (id: Id, response: Response) => output.write(`${JSON.stringify({ jsonrpc: "2.0", id, ...response })}\n`);
-  createInterface({ input }).on("line", (line) => {
-    let request: Request;
+  const open: Open = { ended: false, connections: new Set() };
+  const lines = createInterface({ input });
+  lines.on("close", () => {
+    open.ended = true;
+    for (const connection of open.connections) connection.close();
+  });
+  lines.on("line", (line) => {
+    let request: unknown;
     try {
-      request = JSON.parse(line) as Request;
+      request = JSON.parse(line);
     } catch {
       write(null, { error: { code: -32700, message: "Invalid JSON." } });
       return;
     }
-    if (typeof request !== "object" || request === null) {
-      write(null, { error: { code: -32600, message: "Invalid request." } });
+    if (!isObject(request)) {
+      write(null, { error: { code: -32600, message: Array.isArray(request) ? "Batches are not supported." : "Invalid request." } });
       return;
     }
     if (request.id === undefined) return;
-    const id = request.id;
-    void handle(socketPath, request).then((response) => write(id, response));
+    const id = request.id as Id;
+    handle(socketPath, request, open).then(
+      (response) => write(id, response),
+      (err: unknown) => write(id, { error: { code: -32603, message: err instanceof Error ? err.message : String(err) } }),
+    );
   });
 }

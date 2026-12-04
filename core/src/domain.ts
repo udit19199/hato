@@ -133,6 +133,6 @@ export interface ControlHost extends RoutineHost, SettingsHost {
     text: string;
     wake?: boolean;
     from?: { threadId: string; botId: string };
-  }): Message;
+  }): { message: Message; started: boolean };
   subscribe(listener: (event: ControlEvent) => void): () => void;
 }
