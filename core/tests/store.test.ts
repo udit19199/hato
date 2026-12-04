@@ -203,6 +203,7 @@ test("thread ids, defaults, setters and list filters", () => {
   assert.equal(store.setMode("thr_manual", "auto").mode, "auto");
   assert.equal(store.setTitle("thr_manual", "Renamed").title, "Renamed");
 
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2);
   store.addMessage({ threadId: "thr_manual", author: { kind: "user" }, text: "newest" });
   assert.equal(store.listThreads()[0].id, "thr_manual");
   assert.deepEqual(store.listThreads({ query: "renamed" }).map((t) => t.id), ["thr_manual"]);
