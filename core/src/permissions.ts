@@ -1,29 +1,10 @@
 import { resolve, sep } from "node:path";
 import type { Mode, ToolKind } from "./domain.ts";
 
-const kindByTool: Record<string, ToolKind> = {
-  read: "read",
-  grep: "read",
-  ls: "read",
-  find: "read",
-  list_bots: "read",
-  list_threads: "read",
-  read_thread: "read",
-  search_threads: "read",
-  codemode: "read",
-  write: "edit",
-  edit: "edit",
-  send_to_thread: "edit",
-  create_thread: "edit",
-  set_members: "edit",
-  set_mode: "edit",
-  bash: "act",
-  notify_user: "act",
-};
-
-const modeRank: Record<Mode, number> = { supervised: 0, auto: 1, full: 2 };
-
-const fileTools = new Set(["read", "write", "edit", "ls", "grep", "find"]);
+const READ_TOOLS = ["read", "grep", "ls", "find", "list_bots", "list_threads", "read_thread", "search_threads", "codemode"];
+const EDIT_TOOLS = ["write", "edit", "send_to_thread", "create_thread", "set_members", "set_mode"];
+export const MODE_RANK: Record<Mode, number> = { supervised: 0, auto: 1, full: 2 };
+export const FILE_TOOLS = ["read", "write", "edit", "ls", "grep", "find"];
 
 const systemRoots = ["/System", "/Library", "/usr", "/bin", "/sbin", "/etc", "/var", "/Applications", "/private"];
 
@@ -80,48 +61,32 @@ function bashReason(command: string, home: string): string | undefined {
   return undefined;
 }
 
-export function toolKind(call: {
-  name: string;
-  input: unknown;
-  readOnlyHint?: boolean;
-}): ToolKind {
+export function toolKind(call: { name: string; input: unknown; readOnlyHint?: boolean }): ToolKind {
   if (call.name.startsWith("mcp__")) return call.readOnlyHint === true ? "read" : "act";
-  return kindByTool[call.name] ?? "act";
+  return READ_TOOLS.includes(call.name) ? "read" : EDIT_TOOLS.includes(call.name) ? "edit" : "act";
 }
 
 export function capMode(threadMode: Mode, botMaxMode?: Mode): Mode {
   if (botMaxMode === undefined) return threadMode;
-  return modeRank[threadMode] <= modeRank[botMaxMode] ? threadMode : botMaxMode;
+  return MODE_RANK[threadMode] <= MODE_RANK[botMaxMode] ? threadMode : botMaxMode;
 }
 
-export function decide(input: {
-  mode: Mode;
-  kind: ToolKind;
-  unattended: boolean;
-  allowedForChat: boolean;
-}): "run" | "ask" | "refuse" {
+export function decide(input: { mode: Mode; kind: ToolKind; unattended: boolean; allowedForChat: boolean }): "run" | "ask" | "refuse" {
   if (input.kind === "read") return "run";
   const asks = input.mode === "supervised" || (input.mode === "auto" && input.kind === "act");
   if (!asks || input.allowedForChat) return "run";
   return input.unattended ? "refuse" : "ask";
 }
 
-export function neverAllowed(
-  call: { name: string; input: unknown },
-  paths: { home: string; stateDir: string; cwd: string },
-): string | undefined {
+export function neverAllowed(call: { name: string; input: unknown }, paths: { home: string; stateDir: string; cwd: string }): string | undefined {
   if (call.name === "bash") {
     if (!isRecord(call.input) || typeof call.input.command !== "string") return undefined;
     return bashReason(call.input.command, paths.home);
   }
-  if (fileTools.has(call.name)) {
+  if (FILE_TOOLS.includes(call.name)) {
     if (!isRecord(call.input) || typeof call.input.path !== "string") return undefined;
     const abs = resolve(paths.cwd, expandTilde(call.input.path, paths.home));
-    const blocked = [
-      resolve(paths.home, ".ssh"),
-      resolve(paths.home, "Library/Keychains"),
-      resolve(paths.cwd, paths.stateDir),
-    ];
+    const blocked = [resolve(paths.home, ".ssh"), resolve(paths.home, "Library/Keychains"), resolve(paths.cwd, paths.stateDir)];
     const hit = blocked.find((dir) => abs === dir || abs.startsWith(dir + sep));
     if (hit !== undefined) return `Paths inside ${hit} are never allowed.`;
   }

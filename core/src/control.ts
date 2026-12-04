@@ -2,10 +2,9 @@ import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent
 import { Type, type TSchema, type Static } from "typebox";
 import type { Audience, Author, ControlHost, Message, Mode, SearchHit, Thread, ThreadKind } from "./domain.ts";
 import { formatBots, formatSearch, formatThreads, messageLine } from "./format.ts";
+import { MODE_RANK } from "./permissions.ts";
 
 export type ControlCaller = { botId: string; threadId: string };
-
-const MODE_RANK: Record<Mode, number> = { supervised: 0, auto: 1, full: 2 };
 
 const knownBots = (host: ControlHost) => host.bots().map((bot) => bot.id).join(", ");
 

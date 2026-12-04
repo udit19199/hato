@@ -19,7 +19,7 @@ import { contextSections, hatoRules, pathIsPrivate } from "./context.ts";
 import { controlTools } from "./control.ts";
 import type { Ask, AskAnswer, Author, BotInfo, ControlEvent, ControlHost, Message, MessageKind, RoutineHost, RoutineInfo, SettingsHost, SettingsInfo, Store, ToolKind } from "./domain.ts";
 import { createMemoryWriter } from "./memory-writes.ts";
-import { capMode, decide, expandTilde, neverAllowed, refusedSummary, toolKind } from "./permissions.ts";
+import { capMode, decide, expandTilde, FILE_TOOLS, neverAllowed, refusedSummary, toolKind } from "./permissions.ts";
 import type { Routine } from "./routines.ts";
 
 type ThreadMessage = { seq: number; author: string; text: string; at: number };
@@ -54,7 +54,6 @@ const LIVE_SESSIONS = 24;
 const SESSION_IDLE_MS = 10 * 60_000;
 const AGENTS_FILE_CAP = 4096;
 const NO_MODEL = "Pick a model in Settings first.";
-const FILE_TOOLS = ["read", "write", "edit", "ls", "grep", "find"];
 const BUILT_INS = ["read", "bash", "edit", "write", "ls", "grep", "find", "powershell"];
 
 export type Workspace = { dir: string; memoryDir: string; stateDir: string; timeZone: string };
@@ -77,8 +76,6 @@ type BotThreadState = {
   sessionPromise?: Promise<AgentSession>;
   currentRun?: RunMetrics;
   toolOrder: Map<string, ToolCall>;
-  declBytes?: number;
-  declTools?: string[];
   failedSigs: Map<string, { error: string; count: number }>;
   turnCalls: number;
   turnFailures: number;
@@ -560,8 +557,6 @@ export class Core {
     }
     clearTimeout(timer);
     st.lastUsed = Date.now();
-    run.declBytes = st.declBytes;
-    run.declTools = st.declTools;
     const last = session.messages.findLast((m) => m.role === "assistant");
     if (last?.role === "assistant") {
       if (last.stopReason === "error") run.error = last.errorMessage ?? "model error";
@@ -669,12 +664,6 @@ export class Core {
         if (answer.decision === "allow_chat") t.allowed.add(ev.toolName);
         if (answer.decision === "deny") return { block: true, reason: answer.note || "The user denied this call." };
         return undefined;
-      });
-      pi.on("before_provider_request", (e) => {
-        const tools = (e as { payload?: { tools?: { name?: string; function?: { name?: string } }[] } }).payload?.tools;
-        if (st.declBytes !== undefined || !tools) return;
-        st.declBytes = Buffer.byteLength(JSON.stringify(tools));
-        st.declTools = tools.map((tool) => tool.name ?? tool.function?.name ?? "?");
       });
     };
     const factories: unknown[] = [ext];
