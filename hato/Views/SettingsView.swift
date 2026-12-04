@@ -2,9 +2,12 @@ import SwiftUI
 
 struct SettingsView: View {
   @ObservedObject private var pi = PiSettings.shared
+  @ObservedObject private var runner = PiSessions.shared
   @AppStorage("pi_model") private var model = "cliauthproxy/gpt-6.1-sol"
   // The folder whose .agents/bots/*.md files are the bots.
   @AppStorage("workspace_dir") private var workspace = "~/Hato"
+  // Where bots keep memory; empty means <workspace>/memory.
+  @AppStorage("memory_dir") private var memory = ""
   private enum Page: String {
     case providers = "Providers"
     case mcp = "MCP servers"
@@ -14,6 +17,11 @@ struct SettingsView: View {
   @State private var input = ""
   @State private var address = ""
   @State private var password = ""
+
+  private static var routinesDirectory: String {
+    (BotLibrary.workspace.appendingPathComponent(".agents/hato/routines").path as NSString)
+      .abbreviatingWithTildeInPath
+  }
 
   var body: some View {
     VStack {
@@ -30,9 +38,39 @@ struct SettingsView: View {
         Form {
           TextField("Workspace folder", text: $workspace, prompt: Text("~/Hato"))
             .onSubmit { BotLibrary.shared.reload() }
+          TextField("Memory folder", text: $memory, prompt: Text("workspace/memory"))
           Button("Providers") { page = .providers }
           Button("MCP servers") { page = .mcp }
           Button("Mail and Calendar") { page = .mail }
+          Section("Routines") {
+            if runner.routines.isEmpty {
+              Text("Routines are Markdown files in \(Self.routinesDirectory)")
+                .foregroundStyle(.secondary)
+            } else {
+              ForEach(runner.routines) { routine in
+                HStack {
+                  VStack(alignment: .leading, spacing: 2) {
+                    Text(routine.id)
+                    if !routine.description.isEmpty {
+                      Text(routine.description)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
+                  }
+                  Spacer()
+                  Toggle(
+                    "Enabled",
+                    isOn: Binding(
+                      get: { routine.enabled },
+                      set: { runner.setRoutine(routine.id, enabled: $0) })
+                  )
+                  .labelsHidden()
+                  .controlSize(.small)
+                  Button("Run now") { runner.runRoutine(routine.id) }
+                }
+              }
+            }
+          }
         }
         .formStyle(.grouped)
       }

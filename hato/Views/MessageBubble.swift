@@ -20,7 +20,15 @@ struct MessageBubble: View {
   }
 
   var body: some View {
-    if isOwnUserLine {
+    if message.role == .system {
+      HStack {
+        Text(message.content)
+          .font(.caption)
+          .foregroundStyle(.secondary)
+          .textSelection(.enabled)
+        Spacer(minLength: 0)
+      }
+    } else if isOwnUserLine {
       HStack {
         Spacer(minLength: 80)
         Text(message.content)

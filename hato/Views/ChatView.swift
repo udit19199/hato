@@ -13,9 +13,11 @@ struct ChatView: View {
   var body: some View {
     if let conversation = store.conversation(id: conversationID) {
       let lead = bots.bot(id: conversation.botID)
-      let title = conversation.isGroup
-        ? conversation.memberIDs.map { name(of: $0) }.joined(separator: ", ")
-        : (lead?.name ?? "Unavailable bot")
+      let title = conversation.isCoreThread
+        ? conversation.title
+        : conversation.isGroup
+          ? conversation.memberIDs.map { name(of: $0) }.joined(separator: ", ")
+          : (lead?.name ?? "Unavailable bot")
       let subtitle = conversation.isGroup
         ? "\(conversation.memberIDs.count) bots"
         : (lead?.description ?? "")
@@ -79,16 +81,10 @@ struct ChatView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         Divider()
-        if let approval = runner.approval(for: conversationID) {
-          VStack(alignment: .leading, spacing: 8) {
-            Text(approval.title).font(.headline)
-            ScrollView { Text(approval.message).font(.caption).textSelection(.enabled) }.frame(
-              maxHeight: 150)
-            HStack {
-              Button("Approve") { runner.approve(conversationID, allowed: true) }
-              Button("Deny") { runner.approve(conversationID, allowed: false) }
-            }
-          }.padding()
+        ForEach(runner.approvals(for: conversationID)) { approval in
+          ApprovalCard(approval: approval) { decision, note in
+            runner.respond(approval, decision: decision, note: note)
+          }
         }
         ScrollViewReader { proxy in
           ScrollView {
@@ -96,8 +92,12 @@ struct ChatView: View {
               Spacer(minLength: 0)
               LazyVStack(spacing: 16) {
                 ForEach(conversation.messages) { message in
-                  MessageBubble(message: message, isGroup: conversation.isGroup)
-                    .id(message.id)
+                  MessageBubble(
+                    message: message,
+                    isGroup: conversation.isGroup
+                      || (message.role == .assistant && message.botID != conversation.botID)
+                  )
+                  .id(message.id)
                 }
               }
               .frame(maxWidth: 720)
@@ -122,6 +122,8 @@ struct ChatView: View {
             ? "Message the group, @Name picks a bot" : "Message \(lead?.name ?? "bot")",
           isRunning: runner.isRunning(conversationID: conversationID),
           isDisabled: lead == nil, text: $prompt, isFocused: $composerFocused,
+          mode: conversation.mode,
+          onModeChange: { store.setMode($0, for: conversationID) },
           onStop: { runner.stopConversation(conversationID) }
         ) {
           let message = prompt

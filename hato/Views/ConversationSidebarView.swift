@@ -26,20 +26,20 @@ struct ConversationSidebarView: View {
   private var rows: [Row] {
     let conversations = conversationStore.conversations
     var result: [Row] = []
-    // Groups are rows of their own.
-    for conversation in conversations where conversation.isGroup {
+    // Groups and core-created threads (tasks, routine runs) are rows of their own.
+    for conversation in conversations where conversation.isGroup || conversation.isCoreThread {
       let names = conversation.memberIDs.map { bots.bot(id: $0)?.name ?? "Unknown" }
       result.append(Row(
         id: conversation.id, botID: nil, conversation: conversation,
-        name: names.joined(separator: ", "),
+        name: conversation.isCoreThread ? conversation.title : names.joined(separator: ", "),
         preview: preview(for: conversation), time: conversation.messages.last.map { _ in conversation.updatedAt },
-        isGroup: true, memberIDs: conversation.memberIDs,
+        isGroup: conversation.memberIDs.count > 1, memberIDs: conversation.memberIDs,
         working: runner.isRunning(conversationID: conversation.id)))
     }
     // One row per bot: its most recently updated direct chat, if any.
     for bot in bots.bots {
       let direct = conversations
-        .filter { !$0.isGroup && $0.botID == bot.id }
+        .filter { !$0.isGroup && !$0.isCoreThread && $0.botID == bot.id }
         .max { $0.updatedAt < $1.updatedAt }
       result.append(Row(
         id: direct?.id ?? bot.id, botID: bot.id, conversation: direct,
