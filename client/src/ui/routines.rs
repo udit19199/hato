@@ -1,8 +1,9 @@
 use rune::{El, ScrollSpec, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Switch};
+use rune_kit::{ButtonVariant, Switch};
 
-use super::App;
-use super::theme::{READING_WIDTH, Theme};
+use super::chat::button;
+use super::theme::{GUTTER, READING_WIDTH, STACK_GAP, Theme};
+use super::{App, empty_note, page_header};
 use crate::protocol::Routine;
 
 fn item(routine: &Routine, t: &Theme) -> El {
@@ -12,12 +13,12 @@ fn item(routine: &Routine, t: &Theme) -> El {
         .role("group")
         .label(routine.id.clone())
         .w_full()
-        .px(12.0)
-        .py(10.0)
+        .px(14.0)
+        .py(12.0)
         .gap(12.0)
         .center_y()
-        .radius(t.k.radius.md)
-        .border(1.0, t.line)
+        .radius(t.k.radius.lg)
+        .border(1.0, t.edge)
         .child(
             col()
                 .grow(1.0)
@@ -25,12 +26,10 @@ fn item(routine: &Routine, t: &Theme) -> El {
                 .min_w(0.0)
                 .gap(2.0)
                 .child(text(routine.id.clone()).font(t.title).color(t.text))
-                .child(text(routine.description.clone()).font(t.meta).color(t.muted).wrap().w_full()),
+                .child(text(routine.description.clone()).font(t.small).color(t.muted).wrap().w_full()),
         )
         .child(
-            Button::new("Run now")
-                .variant(ButtonVariant::Ghost)
-                .control_size(ControlSize::Small)
+            button("Run now", ButtonVariant::Ghost)
                 .on_press(move |s: &mut App| s.run_routine(&run))
                 .build(&t.k)
                 .key(format!("routine/{}/run", routine.id)),
@@ -47,9 +46,7 @@ fn item(routine: &Routine, t: &Theme) -> El {
 
 pub fn view(s: &App, t: &Theme) -> El {
     let routines = &s.model.routines;
-    let empty = routines.is_empty().then(|| {
-        text("Routines are Markdown files in the workspace's .agents/hato/routines folder.").key("routines/empty").font(t.meta).color(t.faint).wrap().w_full()
-    });
+    let empty = routines.is_empty().then(|| empty_note("routines/empty", "No routines yet", "Routines are Markdown files in the workspace's .agents/hato/routines folder.", t));
     col()
         .key("routines")
         .role("region")
@@ -64,31 +61,17 @@ pub fn view(s: &App, t: &Theme) -> El {
                 .w_full()
                 .max_w(READING_WIDTH)
                 .self_center()
-                .px(24.0)
+                .px(GUTTER)
                 .pt(40.0)
-                .pb(24.0)
+                .pb(GUTTER)
                 .gap(20.0)
-                .child(
-                    row()
-                        .w_full()
-                        .center_y()
-                        .gap(12.0)
-                        .child(
-                            col()
-                                .grow(1.0)
-                                .gap(4.0)
-                                .child(text("Routines").font(t.heading).color(t.text))
-                                .child(text("Prompts the bots run on a schedule. Switch one off to pause it.").font(t.meta).color(t.muted)),
-                        )
-                        .child(
-                            Button::new("Back")
-                                .variant(ButtonVariant::Ghost)
-                                .on_press(|s: &mut App| s.close_routines())
-                                .build(&t.k)
-                                .key("routines/back"),
-                        ),
-                )
-                .children((!routines.is_empty()).then(|| col().key("routines/list").w_full().gap(4.0).children(routines.iter().map(|r| item(r, t)))))
+                .child(page_header(
+                    "Routines",
+                    "Prompts the bots run on a schedule. Switch one off to pause it.",
+                    button("Back", ButtonVariant::Ghost).on_press(|s: &mut App| s.close_routines()).build(&t.k).key("routines/back"),
+                    t,
+                ))
+                .children((!routines.is_empty()).then(|| col().key("routines/list").w_full().gap(STACK_GAP).children(routines.iter().map(|r| item(r, t)))))
                 .children(empty),
         )
 }

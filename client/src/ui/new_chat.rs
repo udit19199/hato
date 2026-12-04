@@ -1,8 +1,9 @@
-use rune::{El, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, Checkbox};
+use rune::{El, Tx, col, row};
+use rune_kit::{ButtonVariant, Checkbox};
 
-use super::App;
-use super::theme::{READING_WIDTH, Theme};
+use super::chat::button;
+use super::theme::{GUTTER, READING_WIDTH, STACK_GAP, Theme};
+use super::{App, empty_note, page_header};
 
 pub fn view(s: &App, picked: &[String], t: &Theme) -> El {
     let bots = col()
@@ -11,16 +12,16 @@ pub fn view(s: &App, picked: &[String], t: &Theme) -> El {
         .label("Bots")
         .focus_group()
         .w_full()
-        .gap(4.0)
+        .gap(STACK_GAP)
         .children(s.model.bots.iter().map(|bot| {
             let id = bot.id.clone();
             row()
                 .key(format!("bot-row/{}", bot.id))
                 .w_full()
-                .px(12.0)
-                .py(10.0)
-                .radius(t.k.radius.md)
-                .border(1.0, t.line)
+                .px(14.0)
+                .py(12.0)
+                .radius(t.k.radius.lg)
+                .border(1.0, t.edge)
                 .child(
                     Checkbox::new(picked.contains(&bot.id))
                         .label(bot.id.clone())
@@ -30,8 +31,8 @@ pub fn view(s: &App, picked: &[String], t: &Theme) -> El {
                         .key(format!("bot/{}", bot.id)),
                 )
         }));
-    let empty = s.model.bots.is_empty().then(|| text("No bots found. Add one under .agents/bots in the workspace.").font(t.meta).color(t.faint));
-    let close = Button::new("Cancel").variant(ButtonVariant::Ghost).on_press(|s: &mut App| s.close_new_chat()).build(&t.k).key("new-chat/cancel");
+    let empty = s.model.bots.is_empty().then(|| empty_note("new-chat/empty", "No bots yet", "Add one under .agents/bots in the workspace.", t));
+    let close = button("Cancel", ButtonVariant::Ghost).on_press(|s: &mut App| s.close_new_chat()).build(&t.k).key("new-chat/cancel");
     col()
         .key("new-chat")
         .role("dialog")
@@ -45,22 +46,10 @@ pub fn view(s: &App, picked: &[String], t: &Theme) -> El {
                 .w_full()
                 .max_w(READING_WIDTH)
                 .self_center()
-                .px(24.0)
+                .px(GUTTER)
                 .pt(40.0)
                 .gap(20.0)
-                .child(
-                    row()
-                        .w_full()
-                        .center_y()
-                        .child(
-                            col()
-                                .grow(1.0)
-                                .gap(4.0)
-                                .child(text("New chat").font(t.heading).color(t.text))
-                                .child(text("Pick one or more bots, then write the first message.").font(t.meta).color(t.muted)),
-                        )
-                        .child(close),
-                )
+                .child(page_header("New chat", "Pick one or more bots, then write the first message.", close, t))
                 .child(bots)
                 .children(empty),
         )

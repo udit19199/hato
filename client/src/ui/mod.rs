@@ -8,13 +8,13 @@ pub mod theme;
 
 use std::sync::Arc;
 
-use rune::{AppHandle, Cx, El, KeyEvent, TextEdit, Tx, col, row, text};
+use rune::{AppHandle, Color, Cx, El, KeyEvent, TextEdit, Tx, col, el, row, text};
 use serde::de::DeserializeOwned;
 
 use crate::conn::{Conn, Feed};
 use crate::model::Model;
 use crate::protocol::{Command, Created, Decision, Event, Message, Mode, Thread};
-use theme::Theme;
+use theme::{CARD_PADDING, GUTTER, STACK_GAP, Theme};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Link {
@@ -380,18 +380,19 @@ pub fn on_key(s: &mut App, key: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn banner(reason: &str, t: &Theme) -> El {
-    let c = &t.k.c.warning;
     row()
         .key("banner")
         .role("status")
         .label(reason.to_string())
         .w_full()
-        .min_h(32.0)
-        .px(16.0)
-        .py(6.0)
+        .min_h(36.0)
+        .px(GUTTER)
+        .py(8.0)
         .center()
-        .fill(c.bg)
-        .child(text(reason.to_string()).font(t.meta).color(c.fg).wrap().a11y_hidden())
+        .gap(8.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.line)
+        .child(el().size(6.0, 6.0).radius(3.0).fill(t.k.c.warning.icon).a11y_hidden())
+        .child(text(reason.to_string()).font(t.small).color(t.muted).wrap().shrink().a11y_hidden())
 }
 
 fn placeholder(t: &Theme, line: &str, action: Option<El>) -> El {
@@ -404,6 +405,38 @@ fn placeholder(t: &Theme, line: &str, action: Option<El>) -> El {
         .gap(16.0)
         .child(text(line.to_string()).font(t.body).color(t.muted))
         .children(action)
+}
+
+pub fn page_header(title: &str, line: &str, action: El, t: &Theme) -> El {
+    col()
+        .w_full()
+        .gap(4.0)
+        .child(row().w_full().center_y().gap(12.0).child(text(title.to_string()).font(t.heading).color(t.text).grow(1.0).shrink()).child(action))
+        .child(text(line.to_string()).font(t.small).color(t.muted).wrap().w_full())
+}
+
+pub fn empty_note(key: &str, title: &str, line: &str, t: &Theme) -> El {
+    col()
+        .key(key.to_string())
+        .w_full()
+        .padding(20.0)
+        .gap(4.0)
+        .radius(t.k.radius.lg)
+        .border(1.0, t.line)
+        .child(text(title.to_string()).font(t.title).color(t.text))
+        .child(text(line.to_string()).font(t.small).color(t.muted).wrap().w_full())
+}
+
+pub fn panel(t: &Theme, edge: Color) -> El {
+    col().w_full().padding(CARD_PADDING).gap(10.0).radius(t.k.radius.lg).fill(t.card).border(1.0, edge)
+}
+
+pub fn card_head(bot: &str, doing: String, t: &Theme) -> El {
+    row().gap(6.0).child(text(bot.to_string()).font(t.name).color(t.muted)).child(text(doing).font(t.name).color(t.text))
+}
+
+pub fn actions(buttons: impl IntoIterator<Item = El>) -> El {
+    row().gap(STACK_GAP).center_y().children(buttons)
 }
 
 fn main_pane(s: &App, t: &Theme) -> El {

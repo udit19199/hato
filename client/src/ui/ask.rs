@@ -1,9 +1,10 @@
 use rune::{El, Key, KeyEvent, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, TextInput};
+use rune_kit::{ButtonVariant, TextInput};
 use serde_json::Value;
 
-use super::App;
-use super::theme::Theme;
+use super::chat::button as base;
+use super::theme::{STACK_GAP, Theme};
+use super::{App, actions, card_head, panel};
 use crate::protocol::{Ask, Decision};
 
 fn shown(value: &Value) -> String {
@@ -22,16 +23,16 @@ pub fn arguments(input: &Value) -> Vec<String> {
 }
 
 fn button(label: &str, variant: ButtonVariant, key: String, t: &Theme, f: impl Fn(&mut App, &mut Tx) + 'static) -> El {
-    Button::new(label).variant(variant).control_size(ControlSize::Small).on_press_tx(f).build(&t.k).key(key)
+    base(label, variant).on_press_tx(f).build(&t.k).key(key)
 }
 
 fn choices(ask: &Ask, t: &Theme) -> El {
     let (a, b, c) = (ask.id.clone(), ask.id.clone(), ask.id.clone());
-    row()
-        .gap(8.0)
-        .child(button("Allow", ButtonVariant::Contrast, format!("ask/{}/allow", ask.id), t, move |s, _| s.answer(&a, Decision::Allow)))
-        .child(button("Allow for this chat", ButtonVariant::Neutral, format!("ask/{}/allow-chat", ask.id), t, move |s, _| s.answer(&b, Decision::AllowChat)))
-        .child(button("Deny", ButtonVariant::Ghost, format!("ask/{}/deny", ask.id), t, move |s, tx| s.open_deny(&c, tx)))
+    actions([
+        button("Allow", ButtonVariant::Contrast, format!("ask/{}/allow", ask.id), t, move |s, _| s.answer(&a, Decision::Allow)),
+        button("Allow for this chat", ButtonVariant::Neutral, format!("ask/{}/allow-chat", ask.id), t, move |s, _| s.answer(&b, Decision::AllowChat)),
+        button("Deny", ButtonVariant::Ghost, format!("ask/{}/deny", ask.id), t, move |s, tx| s.open_deny(&c, tx)),
+    ])
 }
 
 fn deny_form(s: &App, ask: &Ask, t: &Theme) -> El {
@@ -54,7 +55,7 @@ fn deny_form(s: &App, ask: &Ask, t: &Theme) -> El {
         .grow(1.0);
     row()
         .w_full()
-        .gap(8.0)
+        .gap(STACK_GAP)
         .center_y()
         .on_escape(|s: &mut App, _: &mut Tx| s.close_deny())
         .child(note)
@@ -65,22 +66,11 @@ fn deny_form(s: &App, ask: &Ask, t: &Theme) -> El {
 pub fn card(s: &App, ask: &Ask, t: &Theme) -> El {
     let lines = arguments(&ask.input);
     let denying = s.denying.as_deref() == Some(ask.id.as_str());
-    col()
+    panel(t, t.edge)
         .key(format!("ask/{}", ask.id))
         .role("alert")
         .label(format!("{} asks to use {}", ask.bot, ask.tool))
-        .w_full()
-        .padding(14.0)
-        .gap(10.0)
-        .radius(t.k.radius.lg)
-        .fill(t.k.c.layer_01)
-        .border(1.0, t.k.c.border_base)
-        .child(
-            row()
-                .gap(6.0)
-                .child(text(ask.bot.clone()).font(t.name).color(t.muted))
-                .child(text(format!("wants to use {}", ask.tool)).font(t.name).color(t.text)),
-        )
+        .child(card_head(&ask.bot, format!("wants to use {}", ask.tool), t))
         .children((!lines.is_empty()).then(|| {
             col().key("arguments").w_full().gap(2.0).children(lines.into_iter().map(|line| text(line).font(t.k.ty.mono).color(t.muted).wrap().w_full().selectable(true)))
         }))
