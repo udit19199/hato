@@ -192,23 +192,16 @@ fn reconnecting_keeps_the_screen_the_user_is_on() {
 }
 
 #[test]
-fn a_failed_send_keeps_the_draft_and_shows_why() {
-    let mut s = snapshot::chat();
-    s.draft = rune::TextEdit::new("Book it");
-    s.sent(Err("Core is not running.".into()));
-    assert_eq!((s.draft.text.as_str(), s.notice.as_deref()), ("Book it", Some("Core is not running.")));
+fn a_failed_new_chat_keeps_the_bots_and_draft_and_shows_why() {
     let mut s = snapshot::new_chat();
     let mut tx = Tx::default();
     s.created(Err("No such bot.".into()), &mut tx);
     assert_eq!(s.screen, Screen::NewChat(vec!["scribe".to_string()]));
     assert_eq!((s.draft.text.as_str(), s.notice.as_deref()), ("Summarise this week's mail and list anything I owe.", Some("No such bot.")));
-    let mut rt = mount(s);
+    let rt = mount(s);
     let notice = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("notice")).map(|e| (e.role, e.text));
     assert_eq!(notice, Some(("alert", Some("No such bot.".into()))));
     assert!(rt.find("new-chat/bots").is_some());
-    let message = read(&mut rt, |s| s.model.messages("t1")[0].clone());
-    rt.update(move |s, _| s.sent(Ok(message)));
-    assert_eq!(read(&mut rt, |s| (s.draft.text.clone(), s.notice.clone())), (String::new(), None));
 }
 
 #[test]

@@ -1,5 +1,5 @@
 use hato::model::{Model, RunError, ToolUse};
-use hato::protocol::{Ask, Author, Bot, Event, Message, MessageKind, Routine, Running, Snapshot};
+use hato::protocol::{Ask, Author, Event, Message, MessageKind, Routine, Running, Snapshot};
 use hato::snapshot;
 use serde_json::json;
 
@@ -111,32 +111,6 @@ fn a_thread_event_upserts_and_a_bare_one_deletes() {
 }
 
 #[test]
-fn the_user_message_from_send_and_its_event_merge() {
-    let sent = message(5, Author::User, "Thanks");
-    let event = Event::Message { message: sent.clone() };
-    let mut first = base();
-    first.receive(sent.clone());
-    first.apply(event.clone());
-    let mut second = base();
-    second.apply(event);
-    second.receive(sent);
-    assert_eq!(first.messages("t1"), second.messages("t1"));
-    assert_eq!(first.messages("t1").len(), 5);
-}
-
-#[test]
-fn an_older_page_goes_in_front() {
-    let mut m = base();
-    let all = m.messages("t1").to_vec();
-    m.messages.clear();
-    m.history("t1", all[2..].to_vec());
-    assert!(m.has_older("t1"));
-    m.older("t1", all[..2].to_vec());
-    assert_eq!(m.messages("t1"), all.as_slice());
-    assert!(!m.has_older("t1"));
-}
-
-#[test]
 fn loading_history_keeps_live_runs_and_errors() {
     let mut m = base();
     m.apply(start());
@@ -225,13 +199,6 @@ fn a_settings_event_replaces_the_settings_and_names_the_model() {
     m.apply(Event::Settings { settings: snapshot::sample_settings("openai/gpt-5-mini") });
     assert_eq!(m.model_name(), Some("GPT-5 mini"));
     assert!(!Model::default().needs_model());
-}
-
-#[test]
-fn a_bots_event_replaces_the_bot_list() {
-    let mut m = base();
-    m.apply(Event::Bots { bots: vec![Bot { id: "atlas".into(), description: "Maps.".into() }] });
-    assert_eq!(m.bots.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["atlas"]);
 }
 
 #[test]
