@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use rune::{AppHandle, Color, Cx, El, FileDialogOptions, KeyEvent, TextEdit, Tx, col, el, row, text};
+use rune::{AppSpec, Color, Cx, El, FileDialogOptions, KeyEvent, TextEdit, Tx, col, el, row, text};
 use rune_kit::{ButtonVariant, ComboboxState, Spinner};
 use serde::de::DeserializeOwned;
 
@@ -30,32 +30,39 @@ pub enum Link {
     Failed(String),
 }
 
+pub type Update = Box<dyn FnOnce(&mut App, &mut Tx) + Send>;
+pub type Post = Arc<dyn Fn(Update) + Send + Sync>;
+
 #[derive(Clone)]
 pub struct Client {
     conn: Arc<Conn>,
     launch: Arc<Launch>,
     watching: Arc<AtomicBool>,
-    handle: AppHandle<App>,
+    post: Post,
 }
 
 impl Client {
-    pub fn new(conn: Arc<Conn>, launch: Launch, handle: AppHandle<App>) -> Client {
-        Client { conn, launch: Arc::new(launch), watching: Arc::default(), handle }
+    pub fn new(conn: Arc<Conn>, launch: Launch, post: Post) -> Client {
+        Client { conn, launch: Arc::new(launch), watching: Arc::default(), post }
+    }
+
+    fn update(&self, f: impl FnOnce(&mut App, &mut Tx) + Send + 'static) {
+        (self.post)(Box::new(f));
     }
 
     pub fn start(&self) {
         let client = self.clone();
         std::thread::spawn(move || {
-            let (starting, exited) = (client.handle.clone(), client.handle.clone());
+            let (starting, exited) = (client.clone(), client.clone());
             let launched = client.launch.run(
                 move || starting.update(|s, _| s.link = Link::Starting),
                 move |line| exited.update(move |s, _| s.link = Link::Failed(line)),
             );
             match launched {
-                Err(line) => client.handle.update(move |s, _| s.link = Link::Failed(line)),
+                Err(line) => client.update(move |s, _| s.link = Link::Failed(line)),
                 Ok(()) if !client.watching.swap(true, Ordering::Relaxed) => {
-                    let handle = client.handle.clone();
-                    client.conn.clone().watch(move |feed| handle.update(move |s, tx| s.feed(feed, tx)));
+                    let feeder = client.clone();
+                    client.conn.clone().watch(move |feed| feeder.update(move |s, tx| s.feed(feed, tx)));
                 }
                 Ok(()) => {}
             }
@@ -63,12 +70,16 @@ impl Client {
     }
 
     fn call<T: DeserializeOwned + Send + 'static>(&self, command: Command, done: impl FnOnce(&mut App, Result<T, String>, &mut Tx) + Send + 'static) {
-        let (conn, handle) = (self.conn.clone(), self.handle.clone());
+        let client = self.clone();
         std::thread::spawn(move || {
-            let result = conn.request::<T>(command);
-            handle.update(move |s, tx| done(s, result, tx));
+            let result = client.conn.request::<T>(command);
+            client.update(move |s, tx| done(s, result, tx));
         });
     }
+}
+
+pub fn spec() -> AppSpec<App> {
+    AppSpec { min_size: Some((640.0, 420.0)), on_key: Some(on_key), ..AppSpec::new("Hato", (1100.0, 720.0), || App::new(None), view) }
 }
 
 fn settled(s: &mut App, result: Result<(), String>, _: &mut Tx) {
