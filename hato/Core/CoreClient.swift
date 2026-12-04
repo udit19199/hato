@@ -189,7 +189,7 @@ final class CoreClient {
         ][ev] ?? .error,
         thread: object["thread"] as? String,
         run: object["run"] as? Int,
-        bot: (object["bot"] as? String).flatMap { UUID(uuidString: $0) },
+        bot: ((object["bot"] ?? object["author"]) as? String).flatMap { UUID(uuidString: $0) },
         text: object["text"] as? String,
         error: object["error"] as? String,
         toolName: (object["name"] as? String) ?? (object["tool"] as? String),

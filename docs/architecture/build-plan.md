@@ -6,6 +6,8 @@ From today's app (current-state.md) to this design. Each step is one PR that lea
 
 Steps 1, 3, 4 and the group part of 5 of the old plan are built on branch `build-perf-calendar` as of 29 Nov 2026: the core process, `CoreClient`, chats, groups and @mention hand-offs. The order from here (decision D19):
 
+Status on 4 Dec 2026, same branch: steps 2 to 4 pass with the real crew (`core/bench/crew.ts`). Step 5 has the mail and calendar tools in the core, tested against a scripted server only; the app password is still read from `mail.json`, not Keychain. Step 6 has the gate in the core and the picker and ask card in the app, with no real asked run yet. Not built: mail-triggered routines, `notify: imessage`, the 12-run cap, dreaming, steps 7 and 8.
+
 | # | Step | Done when |
 |---|---|---|
 | 1 | **Real bot files**: the app and core load bots from the workspace's `.agents/bots/*.md`; the app's own `definition.json` library is removed after import | Udit's eleven Captains appear in the app and Luffy hands a question to Nami in a group |
