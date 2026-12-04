@@ -1,0 +1,80 @@
+use hato::protocol::{Author, Command, Decision, Event, EventLine, Message, Request, Response, Snapshot};
+use serde_json::{Value, json};
+
+fn round_trip<T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug>(value: &T) {
+    let text = serde_json::to_string(value).expect("serialises");
+    let back: T = serde_json::from_str(&text).expect("parses");
+    assert_eq!(&back, value);
+}
+
+#[test]
+fn requests_put_the_command_beside_the_id() {
+    let send = Request { id: 7, command: Command::Send { thread_id: "t1".into(), text: "Hi".into() } };
+    assert_eq!(serde_json::to_value(&send).ok(), Some(json!({"id": 7, "cmd": "send", "threadId": "t1", "text": "Hi"})));
+    let history = Request { id: 8, command: Command::History { thread_id: "t1".into(), before_seq: None, limit: Some(20) } };
+    assert_eq!(serde_json::to_value(&history).ok(), Some(json!({"id": 8, "cmd": "history", "threadId": "t1", "limit": 20})));
+    let answer = Request { id: 9, command: Command::Answer { ask_id: "a1".into(), decision: Decision::AllowChat, note: None } };
+    assert_eq!(serde_json::to_value(&answer).ok(), Some(json!({"id": 9, "cmd": "answer", "askId": "a1", "decision": "allow_chat"})));
+    let routine = Request { id: 10, command: Command::RoutineRun { routine_id: "r1".into() } };
+    assert_eq!(serde_json::to_value(&routine).ok(), Some(json!({"id": 10, "cmd": "routine_run", "routineId": "r1"})));
+    for command in [
+        Command::Snapshot,
+        Command::Events,
+        Command::Create { bots: vec!["scout".into()], title: None, text: "Hi".into() },
+        Command::Stop { thread_id: "t1".into() },
+        Command::Delete { thread_id: "t1".into() },
+        Command::Members { thread_id: "t1".into(), add: Some(vec!["scribe".into()]), remove: None },
+        Command::Mode { thread_id: "t1".into(), mode: hato::protocol::Mode::Auto },
+        Command::Routine { routine_id: "r1".into(), enabled: false },
+    ] {
+        round_trip(&Request { id: 1, command });
+    }
+}
+
+#[test]
+fn a_snapshot_and_its_messages_round_trip() {
+    let model = hato::snapshot::chat().model;
+    let snapshot = Snapshot { bots: model.bots.clone(), threads: model.threads.clone(), ..Snapshot::default() };
+    round_trip(&snapshot);
+    for message in model.messages("t1") {
+        round_trip(message);
+    }
+}
+
+#[test]
+fn messages_parse_from_the_wire_shape() {
+    let wire = json!({
+        "id": "m1", "threadId": "t1", "seq": 3, "episodeId": "e1",
+        "author": {"kind": "bot", "botId": "scout"}, "kind": "handoff_result",
+        "text": "Done", "createdAt": "2026-12-04T09:00:00Z", "extra": true
+    });
+    let message: Message = serde_json::from_value(wire).expect("parses");
+    assert_eq!(message.author, Author::Bot { bot_id: "scout".into() });
+}
+
+#[test]
+fn responses_carry_a_result_or_an_error() {
+    let ok: Response = serde_json::from_value(json!({"id": 1, "ok": true, "result": null})).expect("parses");
+    assert_eq!((ok.ok, ok.result), (true, Value::Null));
+    let err: Response = serde_json::from_value(json!({"id": 2, "ok": false, "error": "No such thread."})).expect("parses");
+    assert_eq!(err.error.as_deref(), Some("No such thread."));
+}
+
+#[test]
+fn events_parse_and_unknown_ones_are_ignored() {
+    let line = r#"{"event":{"type":"tool","threadId":"t1","bot":"scout","run":4,"name":"read","ms":120,"isError":false,"new":1}}"#;
+    let parsed: EventLine = serde_json::from_str(line).expect("parses");
+    assert_eq!(parsed.event, Event::Tool { thread_id: "t1".into(), bot: "scout".into(), run: 4, name: "read".into(), ms: 120.0, is_error: false });
+    let unknown: EventLine = serde_json::from_str(r#"{"event":{"type":"weather","threadId":"t1","sky":"grey"}}"#).expect("parses");
+    assert_eq!(unknown.event, Event::Unknown);
+    let deleted: EventLine = serde_json::from_str(r#"{"event":{"type":"thread","threadId":"t1"}}"#).expect("parses");
+    assert_eq!(deleted.event, Event::Thread { thread_id: "t1".into(), thread: None });
+    let end: EventLine = serde_json::from_str(r#"{"event":{"type":"run_end","threadId":"t1","bot":"scout","run":4}}"#).expect("parses");
+    assert_eq!(end.event, Event::RunEnd { thread_id: "t1".into(), bot: "scout".into(), run: 4, text: None, error: None });
+    for event in [
+        Event::Message { thread_id: "t1".into(), author: "scout".into(), text: "Hi".into() },
+        Event::Ask { thread_id: "t1".into(), bot: "scout".into(), run: 1, id: "a1".into(), tool: "send_mail".into(), input: json!({"to": "x"}), tool_kind: hato::protocol::ToolKind::Act },
+    ] {
+        round_trip(&EventLine { event });
+    }
+}
