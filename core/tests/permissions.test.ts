@@ -11,9 +11,6 @@ test("toolKind: read tools", () => {
     "grep",
     "ls",
     "find",
-    "gmail_search",
-    "gmail_read",
-    "calendar_list",
     "list_bots",
     "list_threads",
     "read_thread",
@@ -26,8 +23,6 @@ test("toolKind: edit tools", () => {
   const names = [
     "write",
     "edit",
-    "gmail_label",
-    "gmail_draft",
     "send_to_thread",
     "create_thread",
     "set_members",
@@ -37,28 +32,9 @@ test("toolKind: edit tools", () => {
 });
 
 test("toolKind: act tools and unknown tools", () => {
-  for (const name of ["gmail_send", "calendar_delete", "bash", "notify_user", "gmail_nuke", "some_new_tool"]) {
+  for (const name of ["bash", "notify_user", "some_new_tool"]) {
     assert.equal(toolKind({ name, input: {} }), "act", name);
   }
-});
-
-test("toolKind: calendar tools without guests are edit", () => {
-  for (const name of ["calendar_create", "calendar_update"]) {
-    assert.equal(toolKind({ name, input: {} }), "edit", name);
-    assert.equal(toolKind({ name, input: undefined }), "edit", name);
-    assert.equal(toolKind({ name, input: { attendees: [] } }), "edit", name);
-    assert.equal(toolKind({ name, input: { guests: [] } }), "edit", name);
-    assert.equal(toolKind({ name, input: { attendees: [], guests: [] } }), "edit", name);
-  }
-});
-
-test("toolKind: calendar tools with guests are act", () => {
-  assert.equal(toolKind({ name: "calendar_create", input: { attendees: ["a@example.com"] } }), "act");
-  assert.equal(toolKind({ name: "calendar_update", input: { attendees: ["a@example.com"] } }), "act");
-  assert.equal(toolKind({ name: "calendar_create", input: { guests: ["a@example.com"] } }), "act");
-  assert.equal(toolKind({ name: "calendar_update", input: { guests: ["a@example.com"] } }), "act");
-  assert.equal(toolKind({ name: "calendar_create", input: {}, guests: true }), "act");
-  assert.equal(toolKind({ name: "calendar_update", input: {}, guests: true }), "act");
 });
 
 test("toolKind: mcp tools follow readOnlyHint", () => {
@@ -235,14 +211,14 @@ test("neverAllowed: read without path is allowed", () => {
 
 test("refusedSummary", () => {
   assert.equal(refusedSummary([]), "");
-  const one = refusedSummary([{ tool: "gmail_send", label: "send mail" }]);
-  assert.match(one, /gmail_send/);
-  assert.match(one, /send mail/);
+  const one = refusedSummary([{ tool: "notify_user", label: "note to owner" }]);
+  assert.match(one, /notify_user/);
+  assert.match(one, /note to owner/);
   const two = refusedSummary([
-    { tool: "gmail_send", label: "send mail" },
+    { tool: "notify_user", label: "note to owner" },
     { tool: "bash", label: "run command" },
   ]);
-  assert.match(two, /gmail_send/);
+  assert.match(two, /notify_user/);
   assert.match(two, /bash/);
 });
 

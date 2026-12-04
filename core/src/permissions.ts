@@ -6,9 +6,6 @@ const kindByTool: Record<string, ToolKind> = {
   grep: "read",
   ls: "read",
   find: "read",
-  gmail_search: "read",
-  gmail_read: "read",
-  calendar_list: "read",
   list_bots: "read",
   list_threads: "read",
   read_thread: "read",
@@ -16,14 +13,10 @@ const kindByTool: Record<string, ToolKind> = {
   codemode: "read",
   write: "edit",
   edit: "edit",
-  gmail_label: "edit",
-  gmail_draft: "edit",
   send_to_thread: "edit",
   create_thread: "edit",
   set_members: "edit",
   set_mode: "edit",
-  gmail_send: "act",
-  calendar_delete: "act",
   bash: "act",
   notify_user: "act",
 };
@@ -40,11 +33,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-function hasEntries(value: unknown): boolean {
-  return Array.isArray(value) && value.length > 0;
-}
-
-export function expandTilde(raw: string, home: string): string {
+function expandTilde(raw: string, home: string): string {
   const path = raw.startsWith("@") ? raw.slice(1) : raw;
   if (path === "~") return home;
   if (path.startsWith("~/")) return home + path.slice(1);
@@ -95,15 +84,8 @@ export function toolKind(call: {
   name: string;
   input: unknown;
   readOnlyHint?: boolean;
-  guests?: boolean;
 }): ToolKind {
   if (call.name.startsWith("mcp__")) return call.readOnlyHint === true ? "read" : "act";
-  if (call.name === "calendar_create" || call.name === "calendar_update") {
-    const withGuests =
-      call.guests === true ||
-      (isRecord(call.input) && (hasEntries(call.input.attendees) || hasEntries(call.input.guests)));
-    return withGuests ? "act" : "edit";
-  }
   return kindByTool[call.name] ?? "act";
 }
 
