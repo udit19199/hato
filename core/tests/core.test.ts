@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -93,6 +93,7 @@ test("subscribers hear the stored message and every bot list change", async () =
   assert.deepEqual(events.at(-1), { type: "bots", threadId: "", bots: [{ id: "alpha", description: "alpha" }, { id: "beta", description: "beta" }] });
   core.dispose();
   store.close();
+  rmSync(dir, { recursive: true });
 });
 
 test("an answer with an unknown decision is refused", async () => {
