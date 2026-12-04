@@ -27,10 +27,9 @@ pub struct Thread {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", rename_all_fields = "camelCase")]
 pub enum Author {
     User,
-    #[serde(rename_all = "camelCase")]
     Bot { bot_id: String },
     System,
 }
@@ -39,9 +38,6 @@ pub enum Author {
 #[serde(rename_all = "snake_case")]
 pub enum MessageKind {
     Chat,
-    Handoff,
-    HandoffResult,
-    RoutinePrompt,
     EpisodeBreak,
     #[serde(other)]
     Other,
@@ -132,10 +128,9 @@ pub enum Decision {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "cmd", rename_all = "snake_case")]
+#[serde(tag = "cmd", rename_all = "snake_case", rename_all_fields = "camelCase")]
 pub enum Command {
     Snapshot,
-    #[serde(rename_all = "camelCase")]
     History {
         thread_id: String,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -143,7 +138,6 @@ pub enum Command {
         #[serde(skip_serializing_if = "Option::is_none")]
         limit: Option<u32>,
     },
-    #[serde(rename_all = "camelCase")]
     Send { thread_id: String, text: String },
     Create {
         bots: Vec<String>,
@@ -151,11 +145,8 @@ pub enum Command {
         title: Option<String>,
         text: String,
     },
-    #[serde(rename_all = "camelCase")]
     Stop { thread_id: String },
-    #[serde(rename_all = "camelCase")]
     Delete { thread_id: String },
-    #[serde(rename_all = "camelCase")]
     Members {
         thread_id: String,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -163,18 +154,14 @@ pub enum Command {
         #[serde(skip_serializing_if = "Option::is_none")]
         remove: Option<Vec<String>>,
     },
-    #[serde(rename_all = "camelCase")]
     Mode { thread_id: String, mode: Mode },
-    #[serde(rename_all = "camelCase")]
     Answer {
         ask_id: String,
         decision: Decision,
         #[serde(skip_serializing_if = "Option::is_none")]
         note: Option<String>,
     },
-    #[serde(rename_all = "camelCase")]
     Routine { routine_id: String, enabled: bool },
-    #[serde(rename_all = "camelCase")]
     RoutineRun { routine_id: String },
     Settings,
     Set { key: SettingKey, value: String },
@@ -194,25 +181,16 @@ pub struct Response {
     pub ok: bool,
     #[serde(default)]
     pub result: Value,
-    #[serde(default)]
     pub error: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
+#[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase")]
 pub enum Event {
-    #[serde(rename_all = "camelCase")]
-    Thread {
-        thread_id: String,
-        #[serde(default)]
-        thread: Option<Thread>,
-    },
+    Thread { thread_id: String, thread: Option<Thread> },
     Message { message: Message },
-    #[serde(rename_all = "camelCase")]
     RunStart { thread_id: String, bot: String, run: u64 },
-    #[serde(rename_all = "camelCase")]
     Delta { thread_id: String, bot: String, run: u64, text: String },
-    #[serde(rename_all = "camelCase")]
     Tool {
         thread_id: String,
         bot: String,
@@ -223,25 +201,9 @@ pub enum Event {
         #[serde(default)]
         is_error: bool,
     },
-    #[serde(rename_all = "camelCase")]
-    RunEnd {
-        thread_id: String,
-        bot: String,
-        run: u64,
-        #[serde(default)]
-        error: Option<String>,
-    },
-    #[serde(rename_all = "camelCase")]
+    RunEnd { thread_id: String, bot: String, run: u64, error: Option<String> },
     Idle { thread_id: String },
-    #[serde(rename_all = "camelCase")]
-    Ask {
-        thread_id: String,
-        bot: String,
-        id: String,
-        tool: String,
-        #[serde(default)]
-        input: Value,
-    },
+    Ask(Ask),
     Bots { bots: Vec<Bot> },
     Routines { routines: Vec<Routine> },
     Settings { settings: Settings },

@@ -1,4 +1,4 @@
-use hato::protocol::{Author, Command, Decision, Event, EventLine, Message, Request, Response, SettingKey, Settings, Snapshot};
+use hato::protocol::{Ask, Author, Command, Decision, Event, EventLine, Message, Request, Response, SettingKey, Settings, Snapshot};
 use serde_json::{Value, json};
 
 fn round_trip<T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug>(value: &T) {
@@ -103,11 +103,11 @@ fn events_parse_and_unknown_ones_are_ignored() {
     let lean: EventLine = serde_json::from_str(r#"{"event":{"type":"tool","threadId":"t1","bot":"scout","run":4,"name":"read"}}"#).expect("parses");
     assert_eq!(lean.event, Event::Tool { thread_id: "t1".into(), bot: "scout".into(), run: 4, name: "read".into(), ms: 0.0, is_error: false });
     let ask = r#"{"event":{"type":"ask","threadId":"t1","bot":"scout","run":-1,"id":"a1","tool":"ls","toolKind":"later"}}"#;
-    assert!(matches!(serde_json::from_str::<EventLine>(ask).map(|l| l.event), Ok(Event::Ask { input: Value::Null, .. })));
+    assert!(matches!(serde_json::from_str::<EventLine>(ask).map(|l| l.event), Ok(Event::Ask(Ask { input: Value::Null, .. }))));
     for event in [
         Event::Message { message: hato::snapshot::chat().model.messages("t1")[1].clone() },
         Event::Bots { bots: hato::snapshot::chat().model.bots },
-        Event::Ask { thread_id: "t1".into(), bot: "scout".into(), id: "a1".into(), tool: "send_mail".into(), input: json!({"to": "x"}) },
+        Event::Ask(Ask { thread_id: "t1".into(), bot: "scout".into(), id: "a1".into(), tool: "send_mail".into(), input: json!({"to": "x"}) }),
     ] {
         round_trip(&EventLine { event });
     }

@@ -2,7 +2,7 @@ use rune::{El, Tx, col, row, text};
 use rune_kit::shell::{RowStatus, Sidebar, SidebarRow};
 use rune_kit::{Button, ButtonVariant};
 
-use super::App;
+use super::{App, Screen};
 use super::theme::{BAR_HEIGHT, SIDEBAR_WIDTH, Theme};
 
 pub fn new_chat_button(t: &Theme, key: &str) -> El {
@@ -11,7 +11,7 @@ pub fn new_chat_button(t: &Theme, key: &str) -> El {
         .shortcut("⌘N")
         .on_press_tx(|s: &mut App, tx: &mut Tx| s.new_chat(tx))
         .build(&t.k)
-        .key(key.to_string())
+        .key(key)
 }
 
 fn settings_line(s: &App) -> String {
@@ -37,18 +37,11 @@ pub fn view(s: &App, t: &Theme) -> El {
         .gap(8.0)
         .child(text("Chats").font(t.title).color(t.text).grow(1.0))
         .child(new_chat_button(t, "new-chat"));
-    let routines = row_look(
-        SidebarRow::new("Routines").subtitle(format!("{} on", s.model.routines.iter().filter(|r| r.enabled).count())).on_select(|s: &mut App, tx: &mut Tx| s.open_routines(tx)),
-        s.routines,
-        t,
-    )
-    .key("routines-row");
-    let settings = row_look(
-        SidebarRow::new("Settings").subtitle(settings_line(s)).on_select(|s: &mut App, tx: &mut Tx| s.open_settings(tx)),
-        s.settings,
-        t,
-    )
-    .key("settings-row");
+    let on = s.model.routines.iter().filter(|r| r.enabled).count();
+    let routines = SidebarRow::new("Routines").subtitle(format!("{on} on")).on_select(|s: &mut App, tx: &mut Tx| s.open_routines(tx));
+    let settings = SidebarRow::new("Settings").subtitle(settings_line(s)).on_select(|s: &mut App, tx: &mut Tx| s.open_settings(tx));
+    let routines = row_look(routines, s.screen == Screen::Routines, t).key("routines-row");
+    let settings = row_look(settings, s.screen == Screen::Settings, t).key("settings-row");
     let footer = col().w_full().gap(2.0).child(routines).child(settings);
     let mut sidebar = Sidebar::new().label("Chats").header(header).header_padding(0.0, 4.0).footer(footer);
     if threads.is_empty() {
@@ -60,7 +53,7 @@ pub fn view(s: &App, t: &Theme) -> El {
         if s.model.is_running(&thread.id) {
             item = item.status(RowStatus::Busy);
         }
-        let selected = s.picking.is_none() && !s.routines && !s.settings && s.selected.as_deref() == Some(thread.id.as_str());
+        let selected = s.screen == Screen::Chat && s.selected.as_deref() == Some(thread.id.as_str());
         sidebar = sidebar.child(row_look(item, selected, t).key(format!("thread/{}", thread.id)));
     }
     col()

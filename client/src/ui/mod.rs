@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use rune::{AppSpec, Color, Cx, El, FileDialogOptions, KeyEvent, TextEdit, Tx, col, el, row, text};
+use rune::{AppSpec, Cx, El, FileDialogOptions, KeyEvent, TextEdit, Tx, col, el, row, text};
 use rune_kit::{ButtonVariant, ComboboxState, Spinner};
 use serde::de::DeserializeOwned;
 
@@ -19,7 +19,7 @@ use crate::conn::{Conn, Feed};
 use crate::launch::{Launch, STARTING};
 use crate::model::Model;
 use crate::protocol::{Command, Created, Decision, Event, Message, Mode, SettingKey, Settings, Thread};
-use theme::{CARD_PADDING, GUTTER, STACK_GAP, Theme};
+use theme::{GUTTER, Theme};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Link {
@@ -82,8 +82,12 @@ pub fn spec() -> AppSpec<App> {
     AppSpec { min_size: Some((640.0, 420.0)), on_key: Some(on_key), ..AppSpec::new("Hato", (1100.0, 720.0), || App::new(None), view) }
 }
 
-fn settled(s: &mut App, result: Result<(), String>, _: &mut Tx) {
-    s.reply(result);
+#[derive(Clone, Debug, PartialEq)]
+pub enum Screen {
+    Chat,
+    NewChat(Vec<String>),
+    Routines,
+    Settings,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -96,10 +100,8 @@ pub enum Strip {
 pub struct App {
     pub model: Model,
     pub link: Link,
+    pub screen: Screen,
     pub selected: Option<String>,
-    pub picking: Option<Vec<String>>,
-    pub routines: bool,
-    pub settings: bool,
     pub workspace: TextEdit,
     pub memory: TextEdit,
     pub setting_error: Option<(SettingKey, String)>,
@@ -119,10 +121,8 @@ impl App {
         App {
             model: Model::default(),
             link: Link::Connecting,
+            screen: Screen::Chat,
             selected: None,
-            picking: None,
-            routines: false,
-            settings: false,
             workspace: TextEdit::new(""),
             memory: TextEdit::new(""),
             setting_error: None,
@@ -139,15 +139,17 @@ impl App {
     }
 
     pub fn reply<T>(&mut self, result: Result<T, String>) -> Option<T> {
-        match result {
-            Ok(value) => {
-                self.notice = None;
-                Some(value)
-            }
-            Err(error) => {
-                self.notice = Some(error);
-                None
-            }
+        self.notice = result.as_ref().err().cloned();
+        result.ok()
+    }
+
+    fn call<T: DeserializeOwned + Send + 'static>(&self, command: Command, done: impl FnOnce(&mut App, T, &mut Tx) + Send + 'static) {
+        if let Some(client) = &self.client {
+            client.call(command, |s, result, tx| {
+                if let Some(value) = s.reply(result) {
+                    done(s, value, tx);
+                }
+            });
         }
     }
 
@@ -160,7 +162,7 @@ impl App {
                 self.selected = self.selected.take().filter(|id| self.model.thread(id).is_some());
                 match self.selected.clone() {
                     Some(id) => self.fetch_history(id, false),
-                    None if self.picking.is_none() && !self.routines && !self.settings => {
+                    None if self.screen == Screen::Chat => {
                         if let Some(first) = self.model.threads_by_activity().first().map(|t| t.id.clone()) {
                             self.select(first, tx);
                         }
@@ -169,11 +171,11 @@ impl App {
                 }
             }
             Feed::Event(event) => {
-                if let Event::Ask { thread_id, id, .. } = &event
-                    && self.selected.as_ref() == Some(thread_id)
-                    && !self.model.asks.iter().any(|a| &a.id == id)
+                if let Event::Ask(ask) = &event
+                    && self.selected.as_ref() == Some(&ask.thread_id)
+                    && !self.model.asks.iter().any(|a| a.id == ask.id)
                 {
-                    tx.focus_when_shown(format!("ask/{id}/allow"), true);
+                    tx.focus_when_shown(format!("ask/{}/allow", ask.id), true);
                 }
                 if let Event::Settings { settings } = &event {
                     self.sync_fields(settings);
@@ -195,17 +197,12 @@ impl App {
     }
 
     fn fetch_history(&self, id: String, scroll: bool) {
-        if let Some(client) = &self.client {
-            let command = Command::History { thread_id: id.clone(), before_seq: None, limit: None };
-            client.call(command, move |s: &mut App, result: Result<Vec<Message>, String>, tx: &mut Tx| {
-                if let Some(page) = s.reply(result) {
-                    s.model.history(&id, page);
-                    if scroll {
-                        tx.scroll_to_bottom("messages");
-                    }
-                }
-            });
-        }
+        self.call(Command::History { thread_id: id.clone(), before_seq: None, limit: None }, move |s, page: Vec<Message>, tx| {
+            s.model.history(&id, page);
+            if scroll {
+                tx.scroll_to_bottom("messages");
+            }
+        });
     }
 
     pub fn relaunch(&mut self) {
@@ -216,9 +213,7 @@ impl App {
     }
 
     pub fn select(&mut self, id: String, tx: &mut Tx) {
-        self.picking = None;
-        self.routines = false;
-        self.settings = false;
+        self.screen = Screen::Chat;
         self.strip = Strip::Closed;
         self.denying = None;
         self.loading_older = false;
@@ -228,18 +223,17 @@ impl App {
     }
 
     pub fn new_chat(&mut self, tx: &mut Tx) {
-        self.routines = false;
-        self.settings = false;
-        self.picking = Some(Vec::new());
+        self.screen = Screen::NewChat(Vec::new());
         tx.focus_when_shown("new-chat/bots", true);
     }
 
-    pub fn close_new_chat(&mut self) {
-        self.picking = None;
+    pub fn close(&mut self) {
+        self.screen = Screen::Chat;
+        self.model_picker.close();
     }
 
     pub fn toggle_bot(&mut self, bot: &str) {
-        if let Some(picked) = &mut self.picking {
+        if let Screen::NewChat(picked) = &mut self.screen {
             match picked.iter().position(|b| b == bot) {
                 Some(at) => {
                     picked.remove(at);
@@ -250,30 +244,17 @@ impl App {
     }
 
     pub fn open_routines(&mut self, tx: &mut Tx) {
-        self.picking = None;
-        self.settings = false;
-        self.routines = true;
+        self.screen = Screen::Routines;
         tx.focus("routines/back", true);
     }
 
-    pub fn close_routines(&mut self) {
-        self.routines = false;
-    }
-
     pub fn open_settings(&mut self, tx: &mut Tx) {
-        self.picking = None;
-        self.routines = false;
-        self.settings = true;
+        self.screen = Screen::Settings;
         self.setting_error = None;
         let current = self.model.settings.clone().unwrap_or_default();
         self.workspace = TextEdit::new(current.workspace);
         self.memory = TextEdit::new(current.memory);
         tx.focus("settings/workspace", true);
-    }
-
-    pub fn close_settings(&mut self) {
-        self.settings = false;
-        self.model_picker.close();
     }
 
     fn sync_fields(&mut self, next: &Settings) {
@@ -296,7 +277,7 @@ impl App {
     }
 
     pub fn choose_model(&mut self, id: &str, tx: &mut Tx) {
-        if !self.settings && self.model.needs_model() {
+        if self.screen != Screen::Settings && self.model.needs_model() {
             tx.focus("new-chat", true);
         }
         self.set(SettingKey::Model, id.to_string());
@@ -345,29 +326,15 @@ impl App {
     pub fn toggle_routine(&mut self, routine_id: &str) {
         let Some(enabled) = self.model.routines.iter().find(|r| r.id == routine_id).map(|r| !r.enabled) else { return };
         let id = routine_id.to_string();
-        if let Some(client) = &self.client {
-            client.call(Command::Routine { routine_id: id.clone(), enabled }, move |s: &mut App, result: Result<(), String>, _: &mut Tx| {
-                if s.reply(result).is_some() {
-                    s.model.set_routine(&id, enabled);
-                }
-            });
-        }
+        self.call(Command::Routine { routine_id: id.clone(), enabled }, move |s, (), _| s.model.set_routine(&id, enabled));
     }
 
     pub fn run_routine(&mut self, routine_id: &str) {
-        if let Some(client) = &self.client {
-            client.call(Command::RoutineRun { routine_id: routine_id.to_string() }, settled);
-        }
+        self.call(Command::RoutineRun { routine_id: routine_id.to_string() }, |_, (), _| {});
     }
 
     fn update_thread(&self, command: Command) {
-        if let Some(client) = &self.client {
-            client.call(command, |s: &mut App, result: Result<Thread, String>, _: &mut Tx| {
-                if let Some(thread) = s.reply(result) {
-                    s.model.upsert_thread(thread);
-                }
-            });
-        }
+        self.call(command, |s, thread: Thread, _| s.model.upsert_thread(thread));
     }
 
     pub fn set_mode(&mut self, mode: Mode) {
@@ -397,9 +364,7 @@ impl App {
         self.strip = Strip::Closed;
         let Some(thread_id) = self.selected.take() else { return };
         self.model.remove_thread(&thread_id);
-        if let Some(client) = &self.client {
-            client.call(Command::Delete { thread_id }, settled);
-        }
+        self.call(Command::Delete { thread_id }, |_, (), _| {});
     }
 
     pub fn answer(&mut self, ask_id: &str, decision: Decision) {
@@ -407,9 +372,7 @@ impl App {
         self.denying = None;
         self.deny_note.clear();
         self.model.answered(ask_id);
-        if let Some(client) = &self.client {
-            client.call(Command::Answer { ask_id: ask_id.to_string(), decision, note }, settled);
-        }
+        self.call(Command::Answer { ask_id: ask_id.to_string(), decision, note }, |_, (), _| {});
     }
 
     pub fn open_deny(&mut self, ask_id: &str, tx: &mut Tx) {
@@ -418,21 +381,11 @@ impl App {
         tx.focus(format!("ask/{ask_id}/note"), true);
     }
 
-    pub fn close_deny(&mut self) {
-        self.denying = None;
-    }
-
     pub fn retry(&mut self, tx: &mut Tx) {
         let Some(thread_id) = self.selected.clone() else { return };
         let Some(text) = self.model.last_user_text(&thread_id).map(str::to_string) else { return };
         self.model.errors.retain(|e| e.thread_id != thread_id);
-        if let Some(client) = &self.client {
-            client.call(Command::Send { thread_id, text }, |s: &mut App, result: Result<Message, String>, _: &mut Tx| {
-                if let Some(message) = s.reply(result) {
-                    s.model.receive(message);
-                }
-            });
-        }
+        self.call(Command::Send { thread_id, text }, |s, message: Message, _| s.model.receive(message));
         tx.scroll_to_bottom("messages");
     }
 
@@ -455,15 +408,15 @@ impl App {
     }
 
     pub fn running(&self) -> bool {
-        self.picking.is_none() && self.selected.as_deref().is_some_and(|id| self.model.is_running(id))
+        !matches!(self.screen, Screen::NewChat(_)) && self.selected.as_deref().is_some_and(|id| self.model.is_running(id))
     }
 
     pub fn can_send(&self) -> bool {
         let has_text = !self.sending && !self.draft.text.trim().is_empty();
-        match (&self.picking, &self.selected) {
-            (Some(picked), _) => has_text && !picked.is_empty(),
-            (None, Some(_)) => has_text,
-            (None, None) => false,
+        match (&self.screen, &self.selected) {
+            (Screen::NewChat(picked), _) => has_text && !picked.is_empty(),
+            (_, Some(_)) => has_text,
+            (_, None) => false,
         }
     }
 
@@ -473,10 +426,10 @@ impl App {
         }
         let text = self.draft.text.trim().to_string();
         let Some(client) = self.client.clone() else { return };
-        match (self.picking.clone(), self.selected.clone()) {
-            (Some(bots), _) => client.call(Command::Create { bots, title: None, text }, |s: &mut App, result, tx: &mut Tx| s.created(result, tx)),
-            (None, Some(thread_id)) => client.call(Command::Send { thread_id, text }, |s: &mut App, result, _: &mut Tx| s.sent(result)),
-            (None, None) => return,
+        match (self.screen.clone(), self.selected.clone()) {
+            (Screen::NewChat(bots), _) => client.call(Command::Create { bots, title: None, text }, |s: &mut App, result, tx: &mut Tx| s.created(result, tx)),
+            (_, Some(thread_id)) => client.call(Command::Send { thread_id, text }, |s: &mut App, result, _: &mut Tx| s.sent(result)),
+            (_, None) => return,
         }
         self.sending = true;
         tx.scroll_to_bottom("messages");
@@ -502,8 +455,8 @@ impl App {
     }
 
     pub fn stop(&mut self) {
-        if let (Some(client), Some(thread_id)) = (&self.client, self.selected.clone()) {
-            client.call(Command::Stop { thread_id }, settled);
+        if let Some(thread_id) = self.selected.clone() {
+            self.call(Command::Stop { thread_id }, |_, (), _| {});
         }
     }
 }
@@ -511,17 +464,14 @@ impl App {
 pub fn on_key(s: &mut App, key: &KeyEvent, tx: &mut Tx) -> bool {
     if key.is_command('n') {
         s.new_chat(tx);
-        return true;
-    }
-    if key.is_command('r') {
+    } else if key.is_command('r') {
         s.open_routines(tx);
-        return true;
-    }
-    if key.is_command(',') {
+    } else if key.is_command(',') {
         s.open_settings(tx);
-        return true;
+    } else {
+        return false;
     }
-    false
+    true
 }
 
 fn banner(link: &Link, t: &Theme) -> Option<El> {
@@ -536,19 +486,13 @@ fn banner(link: &Link, t: &Theme) -> Option<El> {
     } else {
         el().size(6.0, 6.0).radius(3.0).fill(t.k.c.warning.icon).a11y_hidden()
     };
-    let line = row()
-        .shrink()
-        .min_w(0.0)
-        .center_y()
-        .gap(8.0)
-        .child(mark)
-        .child(text(reason.to_string()).font(t.small).color(t.muted).wrap().shrink().a11y_hidden());
-    let retry = retry.then(|| chat::button("Retry", ButtonVariant::Ghost).on_press(|s: &mut App| s.relaunch()).build(&t.k).key("banner/retry"));
+    let line = row().shrink().min_w(0.0).center_y().gap(8.0).child(mark).child(text(reason).font(t.small).color(t.muted).wrap().shrink().a11y_hidden());
+    let retry = retry.then(|| t.button("Retry", ButtonVariant::Ghost, "banner/retry", |s, _| s.relaunch()));
     Some(
         row()
             .key("banner")
             .role("status")
-            .label(reason.to_string())
+            .label(reason)
             .w_full()
             .min_h(36.0)
             .px(GUTTER)
@@ -562,66 +506,15 @@ fn banner(link: &Link, t: &Theme) -> Option<El> {
 }
 
 fn placeholder(t: &Theme, line: &str, action: Option<El>) -> El {
-    col()
-        .key("placeholder")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .center()
-        .gap(16.0)
-        .child(text(line.to_string()).font(t.body).color(t.muted))
-        .children(action)
-}
-
-pub fn page_header(title: &str, line: &str, action: El, t: &Theme) -> El {
-    col()
-        .w_full()
-        .gap(4.0)
-        .child(row().w_full().center_y().gap(12.0).child(text(title.to_string()).font(t.heading).color(t.text).grow(1.0).shrink()).child(action))
-        .child(text(line.to_string()).font(t.small).color(t.muted).wrap().w_full())
-}
-
-pub fn empty_note(key: &str, title: &str, line: &str, t: &Theme) -> El {
-    col()
-        .key(key.to_string())
-        .w_full()
-        .padding(20.0)
-        .gap(4.0)
-        .radius(t.k.radius.lg)
-        .border(1.0, t.line)
-        .child(text(title.to_string()).font(t.title).color(t.text))
-        .child(text(line.to_string()).font(t.small).color(t.muted).wrap().w_full())
-}
-
-pub fn framed(e: El, t: &Theme) -> El {
-    e.w_full().px(14.0).py(12.0).radius(t.k.radius.lg).border(1.0, t.edge)
-}
-
-pub fn quiet_error(key: &str, error: &str, t: &Theme) -> El {
-    text(error.to_string()).key(key.to_string()).role("alert").font(t.small).color(t.k.c.danger.fg).wrap().w_full()
-}
-
-pub fn panel(t: &Theme, edge: Color) -> El {
-    col().w_full().padding(CARD_PADDING).gap(10.0).radius(t.k.radius.lg).fill(t.card).border(1.0, edge)
-}
-
-pub fn card_head(bot: &str, doing: String, t: &Theme) -> El {
-    row().gap(6.0).child(text(bot.to_string()).font(t.name).color(t.muted)).child(text(doing).font(t.name).color(t.text))
-}
-
-pub fn actions(buttons: impl IntoIterator<Item = El>) -> El {
-    row().gap(STACK_GAP).center_y().children(buttons)
+    col().key("placeholder").w_full().grow(1.0).min_h(0.0).center().gap(16.0).child(text(line).font(t.body).color(t.muted)).children(action)
 }
 
 fn main_pane(s: &App, t: &Theme, layer: &mut Vec<El>) -> El {
-    if let Some(picked) = &s.picking {
-        return col().w_full().grow(1.0).min_h(0.0).child(new_chat::view(s, picked, t)).child(composer::view(s, t));
-    }
-    if s.routines {
-        return routines::view(s, t);
-    }
-    if s.settings {
-        return settings::view(s, t, layer);
+    match &s.screen {
+        Screen::NewChat(picked) => return col().w_full().grow(1.0).min_h(0.0).child(new_chat::view(s, picked, t)).child(composer::view(s, t)),
+        Screen::Routines => return routines::view(s, t),
+        Screen::Settings => return settings::view(s, t, layer),
+        Screen::Chat => {}
     }
     if let Some(thread) = s.selected.as_deref().and_then(|id| s.model.thread(id)) {
         return col().w_full().grow(1.0).min_h(0.0).child(chat::view(s, thread, t)).child(composer::view(s, t));

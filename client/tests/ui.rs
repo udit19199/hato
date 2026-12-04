@@ -1,9 +1,9 @@
 use hato::conn::Feed;
 use hato::model::RunError;
-use hato::protocol::{Event, SettingKey, Snapshot};
+use hato::protocol::{Ask, Event, SettingKey, Snapshot};
 use hato::snapshot;
 use hato::ui::ask::arguments;
-use hato::ui::{self, App, Link, Strip};
+use hato::ui::{self, App, Link, Screen, Strip};
 use rune::{Env, Key, KeyEvent, Runtime, Tx};
 use serde_json::json;
 
@@ -132,10 +132,10 @@ fn allow_answers_and_removes_the_card() {
 fn the_sidebar_opens_routines_and_a_chat_closes_them() {
     let mut rt = mount(snapshot::chat());
     press(&mut rt, "routines-row");
-    assert!(read(&mut rt, |s| s.routines));
+    assert_eq!(read(&mut rt, |s| s.screen.clone()), Screen::Routines);
     assert!(rt.find("routines/empty").is_some());
     press(&mut rt, "thread/t2");
-    assert_eq!(read(&mut rt, |s| (s.routines, s.selected.clone())), (false, Some("t2".to_string())));
+    assert_eq!(read(&mut rt, |s| (s.screen.clone(), s.selected.clone())), (Screen::Chat, Some("t2".to_string())));
     let rt = mount(snapshot::routines());
     assert_eq!(named(&rt, "routine/renewals/on"), Some(("switch", "Run renewals on its schedule".into())));
     assert_eq!(named(&rt, "routine/renewals/run"), Some(("button", "Run now".into())));
@@ -161,7 +161,7 @@ fn choosing_a_chat_closes_strips_and_deny_notes() {
     s.strip = Strip::Members;
     let mut tx = Tx::default();
     s.select("t2".into(), &mut tx);
-    assert_eq!((s.strip, s.denying, s.routines), (Strip::Closed, None, false));
+    assert_eq!((s.strip, s.denying, s.screen), (Strip::Closed, None, Screen::Chat));
 }
 
 #[test]
@@ -181,11 +181,11 @@ fn a_dropped_socket_ends_runs_and_asks() {
 fn reconnecting_keeps_the_screen_the_user_is_on() {
     for (name, scene) in [("new chat", snapshot::new_chat as fn() -> App), ("routines", snapshot::routines), ("members", snapshot::members), ("deny", snapshot::deny)] {
         let mut rt = mount(scene());
-        let before = read(&mut rt, |s| (s.picking.clone(), s.routines, s.strip, s.denying.clone(), s.selected.clone(), s.draft.text.clone()));
+        let before = read(&mut rt, |s| (s.screen.clone(), s.strip, s.denying.clone(), s.selected.clone(), s.draft.text.clone()));
         let snapshot = read(&mut rt, snapshot_of);
         feed(&mut rt, Feed::Down("Core is not running.".into()));
         feed(&mut rt, Feed::Up(snapshot));
-        let after = read(&mut rt, |s| (s.picking.clone(), s.routines, s.strip, s.denying.clone(), s.selected.clone(), s.draft.text.clone()));
+        let after = read(&mut rt, |s| (s.screen.clone(), s.strip, s.denying.clone(), s.selected.clone(), s.draft.text.clone()));
         assert_eq!(after, before, "{name}");
         assert_eq!(read(&mut rt, |s| s.link.clone()), Link::Up);
     }
@@ -200,7 +200,7 @@ fn a_failed_send_keeps_the_draft_and_shows_why() {
     let mut s = snapshot::new_chat();
     let mut tx = Tx::default();
     s.created(Err("No such bot.".into()), &mut tx);
-    assert_eq!(s.picking, Some(vec!["scribe".to_string()]));
+    assert_eq!(s.screen, Screen::NewChat(vec!["scribe".to_string()]));
     assert_eq!((s.draft.text.as_str(), s.notice.as_deref()), ("Summarise this week's mail and list anything I owe.", Some("No such bot.")));
     let mut rt = mount(s);
     let notice = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("notice")).map(|e| (e.role, e.text));
@@ -224,12 +224,12 @@ fn only_a_failed_history_call_ends_loading_and_a_success_clears_the_notice() {
 #[test]
 fn an_ask_for_the_open_chat_takes_focus() {
     let mut rt = mount(snapshot::chat());
-    let ask = Event::Ask { thread_id: "t1".into(), bot: "scout".into(), id: "a9".into(), tool: "write".into(), input: json!(null) };
+    let ask = Event::Ask(Ask { thread_id: "t1".into(), bot: "scout".into(), id: "a9".into(), tool: "write".into(), input: json!(null) });
     feed(&mut rt, Feed::Event(ask));
     rt.frame(2.0);
     assert_eq!(named(&rt, "ask/a9"), Some(("alert", "scout asks to use write".into())));
     assert_eq!(focused(&rt).as_deref(), Some("ask/a9/allow"));
-    let elsewhere = Event::Ask { thread_id: "t2".into(), bot: "scribe".into(), id: "b1".into(), tool: "write".into(), input: json!(null) };
+    let elsewhere = Event::Ask(Ask { thread_id: "t2".into(), bot: "scribe".into(), id: "b1".into(), tool: "write".into(), input: json!(null) });
     feed(&mut rt, Feed::Event(elsewhere));
     rt.frame(3.0);
     assert_eq!(focused(&rt).as_deref(), Some("ask/a9/allow"));
@@ -253,18 +253,18 @@ fn settings_open_from_the_sidebar_and_the_shortcut_take_focus_and_close_on_escap
     assert_eq!(named(&rt, "settings-row"), Some(("listitem", "Settings, Claude Haiku 4.5".into())));
     press(&mut rt, "settings-row");
     rt.frame(2.0);
-    assert!(read(&mut rt, |s| s.settings));
+    assert_eq!(read(&mut rt, |s| s.screen.clone()), Screen::Settings);
     assert_eq!(focused_field(&rt).as_deref(), Some("Workspace folder"));
     assert_eq!(read(&mut rt, |s| s.workspace.text.clone()), "/Users/sam/Hato");
     escape(&mut rt);
-    assert!(!read(&mut rt, |s| s.settings));
+    assert_eq!(read(&mut rt, |s| s.screen.clone()), Screen::Chat);
     let mut s = snapshot::chat();
     let mut tx = Tx::default();
     let comma = KeyEvent { key: Key::Command(','), mods: rune::Mods { cmd: true, ..Default::default() } };
     assert!(ui::on_key(&mut s, &comma, &mut tx));
-    assert!(s.settings && s.picking.is_none() && !s.routines);
+    assert_eq!(s.screen, Screen::Settings);
     s.open_routines(&mut tx);
-    assert!(!s.settings);
+    assert_eq!(s.screen, Screen::Routines);
 }
 
 #[test]
@@ -367,10 +367,10 @@ fn panels_take_focus_and_escape_closes_them() {
     assert_eq!(named(&rt, "routines/back"), Some(("button", "Back".into())));
     assert_eq!(focused(&rt).as_deref(), Some("routines/back"));
     escape(&mut rt);
-    assert!(!read(&mut rt, |s| s.routines));
+    assert_eq!(read(&mut rt, |s| s.screen.clone()), Screen::Chat);
     press(&mut rt, "routines-row");
     press(&mut rt, "routines/back");
-    assert!(!read(&mut rt, |s| s.routines));
+    assert_eq!(read(&mut rt, |s| s.screen.clone()), Screen::Chat);
     press(&mut rt, "members");
     assert_eq!(focused(&rt).as_deref(), Some("member/scout"));
     escape(&mut rt);

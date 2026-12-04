@@ -1,16 +1,12 @@
 use rune::{El, ScrollSpec, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Checkbox, Markdown, MarkdownStyle, SegmentedControl, Spinner};
 
-use super::theme::{BAR_HEIGHT, GUTTER, MEASURE, READING_WIDTH, SEGMENT_PADDING, STACK_GAP, Theme};
-use super::{App, Strip, actions, ask, card_head, panel};
+use super::theme::{BAR_HEIGHT, GUTTER, MEASURE, READING_WIDTH, SEGMENT_PADDING, STACK_GAP, Theme, actions};
+use super::{App, Strip, ask};
 use crate::model::{Run, RunError};
 use crate::protocol::{Author, Message, MessageKind, Mode, Thread};
 
 const MODES: [(Mode, &str); 3] = [(Mode::Supervised, "Supervised"), (Mode::Auto, "Auto"), (Mode::Full, "Full access")];
-
-pub fn button(label: &str, variant: ButtonVariant) -> Button {
-    Button::new(label).variant(variant)
-}
 
 fn mode_control(thread: &Thread, t: &Theme) -> El {
     let labels: Vec<&str> = MODES.iter().map(|(_, l)| *l).collect();
@@ -25,17 +21,11 @@ fn mode_control(thread: &Thread, t: &Theme) -> El {
         .key("mode")
 }
 
+fn strip_button(s: &App, label: &str, key: &str, strip: Strip, t: &Theme) -> El {
+    Button::new(label).variant(ButtonVariant::Ghost).expanded(s.strip == strip).on_press_tx(move |s: &mut App, tx: &mut Tx| s.show_strip(strip, tx)).build(&t.k).key(key)
+}
+
 fn header(s: &App, thread: &Thread, t: &Theme) -> El {
-    let members = button("Members", ButtonVariant::Ghost)
-        .expanded(s.strip == Strip::Members)
-        .on_press_tx(|s: &mut App, tx: &mut Tx| s.show_strip(Strip::Members, tx))
-        .build(&t.k)
-        .key("members");
-    let delete = button("Delete", ButtonVariant::Ghost)
-        .expanded(s.strip == Strip::ConfirmDelete)
-        .on_press_tx(|s: &mut App, tx: &mut Tx| s.show_strip(Strip::ConfirmDelete, tx))
-        .build(&t.k)
-        .key("delete");
     row()
         .key("chat-header")
         .w_full()
@@ -57,15 +47,15 @@ fn header(s: &App, thread: &Thread, t: &Theme) -> El {
                 .child(text(thread.members.join(", ")).font(t.k.ty.ui).color(t.muted).truncate().shrink().a11y_hidden()),
         )
         .child(mode_control(thread, t))
-        .child(members)
-        .child(delete)
+        .child(strip_button(s, "Members", "members", Strip::Members, t))
+        .child(strip_button(s, "Delete", "delete", Strip::ConfirmDelete, t))
 }
 
 fn strip(key: &str, label: &str, t: &Theme) -> El {
     row()
-        .key(key.to_string())
+        .key(key)
         .role("group")
-        .label(label.to_string())
+        .label(label)
         .w_full()
         .min_h(BAR_HEIGHT)
         .px(GUTTER)
@@ -80,8 +70,8 @@ fn strip(key: &str, label: &str, t: &Theme) -> El {
 fn confirm_delete(t: &Theme) -> El {
     strip("confirm-delete", "Delete this chat", t)
         .child(text("Delete this chat and all its messages? This cannot be undone.").font(t.k.ty.ui).color(t.text).grow(1.0).shrink().wrap())
-        .child(button("Cancel", ButtonVariant::Ghost).on_press(|s: &mut App| s.strip = Strip::Closed).build(&t.k).key("delete/cancel"))
-        .child(button("Delete chat", ButtonVariant::Danger).on_press(|s: &mut App| s.delete_thread()).build(&t.k).key("delete/confirm"))
+        .child(t.button("Cancel", ButtonVariant::Ghost, "delete/cancel", |s, _| s.strip = Strip::Closed))
+        .child(t.button("Delete chat", ButtonVariant::Danger, "delete/confirm", |s, _| s.delete_thread()))
 }
 
 fn members_strip(s: &App, thread: &Thread, t: &Theme) -> El {
@@ -96,11 +86,11 @@ fn members_strip(s: &App, thread: &Thread, t: &Theme) -> El {
     strip("members-strip", "Members", t)
         .child(text("Bots").font(t.k.ty.text_small.lh(24.0)).color(t.muted))
         .child(boxes)
-        .child(button("Done", ButtonVariant::Ghost).on_press(|s: &mut App| s.strip = Strip::Closed).build(&t.k).key("members/done"))
+        .child(t.button("Done", ButtonVariant::Ghost, "members/done", |s, _| s.strip = Strip::Closed))
 }
 
 fn reply(name: &str, body: El, t: &Theme) -> El {
-    col().w_full().max_w(MEASURE).gap(6.0).child(text(name.to_string()).font(t.name).color(t.muted)).child(body)
+    col().w_full().max_w(MEASURE).gap(6.0).child(text(name).font(t.name).color(t.muted)).child(body)
 }
 
 fn markdown(value: &str, streaming: bool, t: &Theme) -> El {
@@ -171,13 +161,12 @@ fn running(run: &Run, t: &Theme) -> El {
 }
 
 fn failed(error: &RunError, t: &Theme) -> El {
-    panel(t, t.k.c.danger.border)
+    t.panel(t.k.c.danger.border, &error.bot, "could not finish".to_string())
         .key(format!("error/{}", error.bot))
         .role("article")
         .label(format!("{} failed: {}", error.bot, error.text))
-        .child(card_head(&error.bot, "could not finish".to_string(), t))
         .child(text(error.text.clone()).role("alert").font(t.small).color(t.k.c.danger.fg).wrap().w_full().selectable(true))
-        .child(actions([button("Retry", ButtonVariant::Neutral).on_press_tx(|s: &mut App, tx: &mut Tx| s.retry(tx)).build(&t.k).key("retry")]))
+        .child(actions([t.button("Retry", ButtonVariant::Neutral, "retry", |s, tx| s.retry(tx))]))
 }
 
 fn older(t: &Theme) -> El {

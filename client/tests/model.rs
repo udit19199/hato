@@ -1,5 +1,5 @@
 use hato::model::{Model, RunError, ToolUse};
-use hato::protocol::{Author, Bot, Event, Message, MessageKind, Routine, Running, Snapshot};
+use hato::protocol::{Ask, Author, Bot, Event, Message, MessageKind, Routine, Running, Snapshot};
 use hato::snapshot;
 use serde_json::json;
 
@@ -168,7 +168,7 @@ fn events_and_late_replies_for_a_deleted_thread_are_ignored() {
     m.apply(Event::Tool { thread_id: "t1".into(), bot: "scout".into(), run: 1, name: "read".into(), ms: 1.0, is_error: false });
     m.apply(end(Some("late")));
     m.apply(Event::Idle { thread_id: "t1".into() });
-    m.apply(Event::Ask { thread_id: "t1".into(), bot: "scout".into(), id: "a1".into(), tool: "write".into(), input: json!(null) });
+    m.apply(Event::Ask(Ask { thread_id: "t1".into(), bot: "scout".into(), id: "a1".into(), tool: "write".into(), input: json!(null) }));
     m.apply(Event::Message { message: message(5, scout(), "late") });
     m.history("t1", vec![message(1, Author::User, "late")]);
     m.older("t1", vec![message(1, Author::User, "late")]);
@@ -179,7 +179,7 @@ fn events_and_late_replies_for_a_deleted_thread_are_ignored() {
 fn a_lost_connection_clears_runs_and_asks() {
     let mut m = base();
     m.apply(start());
-    m.apply(Event::Ask { thread_id: "t1".into(), bot: "scout".into(), id: "a1".into(), tool: "write".into(), input: json!(null) });
+    m.apply(Event::Ask(Ask { thread_id: "t1".into(), bot: "scout".into(), id: "a1".into(), tool: "write".into(), input: json!(null) }));
     m.lost();
     assert!(!m.is_running("t1"));
     assert!(m.asks.is_empty());
@@ -203,7 +203,7 @@ fn a_snapshot_keeps_streamed_text_of_runs_still_running() {
 #[test]
 fn asks_arrive_once_and_leave_when_answered_or_the_run_ends() {
     let mut m = base();
-    let ask = |id: &str| Event::Ask { thread_id: "t1".into(), bot: "scout".into(), id: id.into(), tool: "write".into(), input: json!({"path": "notes.md"}) };
+    let ask = |id: &str| Event::Ask(Ask { thread_id: "t1".into(), bot: "scout".into(), id: id.into(), tool: "write".into(), input: json!({"path": "notes.md"}) });
     m.apply(ask("a1"));
     m.apply(ask("a1"));
     m.apply(ask("a2"));

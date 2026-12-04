@@ -9,7 +9,7 @@ use crate::conn::DOWN;
 use crate::launch::NO_NODE;
 use crate::model::{Run, RunError, ToolUse};
 use crate::protocol::{Ask, Author, Bot, Message, MessageKind, Mode, ModelChoice, Routine, SettingKey, Settings, Snapshot, Thread};
-use crate::ui::{self, App, Link, Strip};
+use crate::ui::{self, App, Link, Screen, Strip};
 
 const SIZE: (f32, f32) = (1100.0, 720.0);
 const SCALE: f32 = 2.0;
@@ -126,7 +126,7 @@ pub fn streaming() -> App {
 
 pub fn new_chat() -> App {
     let mut s = chat();
-    s.picking = Some(vec!["scribe".into()]);
+    s.screen = Screen::NewChat(vec!["scribe".into()]);
     s.draft = rune::TextEdit::new("Summarise this week's mail and list anything I owe.");
     s
 }
@@ -141,7 +141,7 @@ pub fn empty() -> App {
 
 pub fn settings() -> App {
     let mut s = chat();
-    s.settings = true;
+    s.screen = Screen::Settings;
     s.workspace = rune::TextEdit::new("/Users/sam/Hato");
     s
 }
@@ -236,13 +236,13 @@ pub fn routines() -> App {
         Routine { id: "morning-brief".into(), description: "Every weekday at 08:00, scout sums up mail, calendar and news.".into(), enabled: true },
         Routine { id: "renewals".into(), description: "On the first of each month, ledger lists what renews in the next 30 days.".into(), enabled: false },
     ];
-    s.routines = true;
+    s.screen = Screen::Routines;
     s
 }
 
 pub fn no_routines() -> App {
     let mut s = chat();
-    s.routines = true;
+    s.screen = Screen::Routines;
     s
 }
 

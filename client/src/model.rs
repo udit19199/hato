@@ -9,7 +9,7 @@ pub struct ToolUse {
     pub is_error: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Run {
     pub thread_id: String,
     pub bot: String,
@@ -23,18 +23,6 @@ pub struct RunError {
     pub thread_id: String,
     pub bot: String,
     pub text: String,
-}
-
-fn run_thread(event: &Event) -> Option<&str> {
-    match event {
-        Event::RunStart { thread_id, .. }
-        | Event::Delta { thread_id, .. }
-        | Event::Tool { thread_id, .. }
-        | Event::RunEnd { thread_id, .. }
-        | Event::Idle { thread_id }
-        | Event::Ask { thread_id, .. } => Some(thread_id),
-        Event::Thread { .. } | Event::Message { .. } | Event::Bots { .. } | Event::Routines { .. } | Event::Settings { .. } => None,
-    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -52,14 +40,10 @@ pub struct Model {
 impl Model {
     pub fn load(&mut self, snapshot: Snapshot) {
         let previous = std::mem::take(&mut self.runs);
-        self.runs = snapshot
-            .running
-            .into_iter()
-            .map(|r| {
-                let same = previous.iter().find(|p| p.thread_id == r.thread_id && p.bot == r.bot_id && p.run == r.run);
-                same.cloned().unwrap_or(Run { thread_id: r.thread_id, bot: r.bot_id, run: r.run, text: String::new(), tools: Vec::new() })
-            })
-            .collect();
+        for r in snapshot.running {
+            let same = previous.iter().find(|p| p.thread_id == r.thread_id && p.bot == r.bot_id && p.run == r.run).cloned();
+            self.runs.push(same.unwrap_or(Run { thread_id: r.thread_id, bot: r.bot_id, run: r.run, ..Run::default() }));
+        }
         self.bots = snapshot.bots;
         self.threads = snapshot.threads;
         self.routines = snapshot.routines;
@@ -192,18 +176,21 @@ impl Model {
     }
 
     fn run_mut(&mut self, thread_id: String, bot: String, run: u64) -> &mut Run {
-        let at = match self.runs.iter().position(|r| r.thread_id == thread_id && r.bot == bot && r.run == run) {
-            Some(at) => at,
-            None => {
-                self.runs.push(Run { thread_id, bot, run, text: String::new(), tools: Vec::new() });
-                self.runs.len() - 1
-            }
-        };
+        let at = self.runs.iter().position(|r| r.thread_id == thread_id && r.bot == bot && r.run == run);
+        let at = at.unwrap_or_else(|| {
+            self.runs.push(Run { thread_id, bot, run, ..Run::default() });
+            self.runs.len() - 1
+        });
         &mut self.runs[at]
     }
 
     pub fn apply(&mut self, event: Event) {
-        if let Some(thread_id) = run_thread(&event)
+        if let Event::RunStart { thread_id, .. }
+        | Event::Delta { thread_id, .. }
+        | Event::Tool { thread_id, .. }
+        | Event::RunEnd { thread_id, .. }
+        | Event::Idle { thread_id }
+        | Event::Ask(Ask { thread_id, .. }) = &event
             && self.thread(thread_id).is_none()
         {
             return;
@@ -228,9 +215,9 @@ impl Model {
                 }
             }
             Event::Idle { thread_id } => self.runs.retain(|r| r.thread_id != thread_id),
-            Event::Ask { thread_id, bot, id, tool, input } => {
-                if !self.asks.iter().any(|a| a.id == id) {
-                    self.asks.push(Ask { id, thread_id, bot, tool, input });
+            Event::Ask(ask) => {
+                if !self.asks.iter().any(|a| a.id == ask.id) {
+                    self.asks.push(ask);
                 }
             }
             Event::Bots { bots } => self.bots = bots,

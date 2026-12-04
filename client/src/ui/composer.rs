@@ -1,8 +1,7 @@
 use rune::{El, Key, KeyEvent, Tx, col, row, text};
 use rune_kit::{ButtonVariant, TextArea};
 
-use super::App;
-use super::chat::button;
+use super::{App, Screen};
 use super::theme::{CONTROL_HEIGHT, FIELD_LINE_HEIGHT, GUTTER, READING_WIDTH, Theme};
 
 fn on_key(s: &mut App, key: &KeyEvent, tx: &mut Tx) -> bool {
@@ -15,18 +14,15 @@ fn on_key(s: &mut App, key: &KeyEvent, tx: &mut Tx) -> bool {
 
 pub fn view(s: &App, t: &Theme) -> El {
     let action = if s.running() {
-        button("Stop", ButtonVariant::Neutral).on_press(|s: &mut App| s.stop()).build(&t.k).key("stop")
+        t.button("Stop", ButtonVariant::Neutral, "stop", |s, _| s.stop())
     } else {
-        button("Send", if s.can_send() { ButtonVariant::Contrast } else { ButtonVariant::Neutral })
-            .disabled(!s.can_send())
-            .on_press_tx(|s: &mut App, tx: &mut Tx| s.send(tx))
-            .build(&t.k)
-            .key("send")
+        let variant = if s.can_send() { ButtonVariant::Contrast } else { ButtonVariant::Neutral };
+        rune_kit::Button::new("Send").variant(variant).disabled(!s.can_send()).on_press_tx(|s: &mut App, tx: &mut Tx| s.send(tx)).build(&t.k).key("send")
     };
-    let hint = match (&s.picking, s.selected.as_deref().and_then(|id| s.model.thread(id))) {
-        (Some(_), _) => "Write the first message".to_string(),
-        (None, Some(thread)) => format!("Message {}", thread.title),
-        (None, None) => "Message".to_string(),
+    let hint = match (&s.screen, s.selected.as_deref().and_then(|id| s.model.thread(id))) {
+        (Screen::NewChat(_), _) => "Write the first message".to_string(),
+        (_, Some(thread)) => format!("Message {}", thread.title),
+        (_, None) => "Message".to_string(),
     };
     let field = TextArea::new(&s.draft)
         .plain()
