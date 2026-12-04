@@ -7,10 +7,12 @@ import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@ear
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { Bot } from "../src/bots.ts";
 import { CHAIN_RUN_LIMIT, Core, RUN_TOOL_LIMIT } from "../src/core.ts";
+import type { ControlEvent, Message, Store } from "../src/domain.ts";
+import { openStore } from "../src/store.ts";
 
 type Step = Parameters<ReturnType<typeof fauxProvider>["appendResponses"]>[0][number];
 
-async function makeCore(bots: Bot[], step: Step) {
+async function makeCore(bots: Bot[], step: Step, store?: Store) {
   const dir = mkdtempSync(join(tmpdir(), "hato-core-"));
   const faux = fauxProvider({ provider: "faux", models: [{ id: "m", contextWindow: 10_000_000 }], tokensPerSecond: 1e9 });
   const runtime = await ModelRuntime.create({ modelsPath: null, authPath: join(dir, "auth.json"), allowModelNetwork: false });
@@ -19,7 +21,7 @@ async function makeCore(bots: Bot[], step: Step) {
   faux.appendResponses(Array.from({ length: 200 }, () => step));
   const model = runtime.getModel("faux", "m");
   assert.ok(model);
-  return new Core({ runtime, model, bots, runDir: dir });
+  return new Core({ runtime, model, bots, runDir: dir, store });
 }
 
 const bot = (id: string, extra: Partial<Bot> = {}): Bot => ({ id, description: id, tools: [], mcp: {}, instructions: `You are ${id}.`, ...extra });
@@ -72,6 +74,25 @@ test("code mode is on for every bot", async () => {
     assert.ok(active.includes("codemode"), `${id}: ${active.join(", ")}`);
   }
   core.dispose();
+});
+
+test("subscribers hear the stored message and every bot list change", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "hato-core-events-"));
+  const store = openStore(join(dir, "hato.db"));
+  const core = await makeCore([bot("alpha")], plain, store);
+  const host = core.controlHost();
+  const events: ControlEvent[] = [];
+  host.subscribe((event) => events.push(event));
+  const thread = store.createThread({ kind: "direct", title: "t", members: ["alpha"] });
+  const sent = host.send({ threadId: thread.id, author: { kind: "user" }, text: "hi" });
+  await core.idle(thread.id);
+  const messages = events.filter((e) => e.type === "message");
+  assert.deepEqual(messages[0]?.message, sent);
+  assert.deepEqual(messages.map((e) => (e.message as Message).seq), [1, 2]);
+  core.setBots([bot("alpha"), bot("beta")]);
+  assert.deepEqual(events.at(-1), { type: "bots", threadId: "", bots: [{ id: "alpha", description: "alpha" }, { id: "beta", description: "beta" }] });
+  core.dispose();
+  store.close();
 });
 
 test("an answer with an unknown decision is refused", async () => {

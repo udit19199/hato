@@ -18,7 +18,7 @@ import type { Bot } from "./bots.ts";
 import { createTools } from "./tools.ts";
 import { contextSections, hatoRules, pathIsPrivate } from "./context.ts";
 import { controlTools } from "./control.ts";
-import type { Ask, AskAnswer, Author, ControlEvent, ControlHost, Message, MessageKind, RoutineHost, Store, ToolKind } from "./domain.ts";
+import type { Ask, AskAnswer, Author, BotInfo, ControlEvent, ControlHost, Message, MessageKind, RoutineHost, Store, ToolKind } from "./domain.ts";
 import { createMemoryWriter } from "./memory-writes.ts";
 import { capMode, decide, expandTilde, neverAllowed, refusedSummary, toolKind } from "./permissions.ts";
 import type { Routine } from "./routines.ts";
@@ -134,7 +134,8 @@ type ThreadState = {
 export type CoreEvent =
   | { kind: "delta"; thread: string; bot: string; run: number; text: string }
   | { kind: "tool"; thread: string; bot: string; run: number; name: string; ms?: number; isError?: boolean }
-  | { kind: "message"; thread: string; author: string; text: string }
+  | { kind: "message"; thread: string; author: string; text: string; message?: Message }
+  | { kind: "bots"; thread: ""; bots: BotInfo[] }
   | { kind: "run_start"; thread: string; bot: string; run: number }
   | {
       kind: "run_end";
@@ -251,13 +252,17 @@ export class Core {
         [...this.threads.values()].flatMap((t) =>
           [...t.bots].flatMap(([botId, st]) => (st.phase === "running" && st.currentRun ? [{ threadId: t.id, botId, run: st.currentRun.index }] : [])),
         ),
-      bots: () => [...this.bots.values()].map((b) => ({ id: b.id, description: b.description })),
+      bots: () => this.botInfo(),
       send: (input) => this.send(store, input),
       subscribe: (listener) => {
         this.listeners.add(listener);
         return () => this.listeners.delete(listener);
       },
     };
+  }
+
+  private botInfo(): BotInfo[] {
+    return [...this.bots.values()].map((b) => ({ id: b.id, description: b.description }));
   }
 
   private mentioned(pool: string[], author: string, text: string): string[] {
@@ -413,6 +418,7 @@ export class Core {
         t.bots.delete(id);
       }
     }
+    this.emit({ kind: "bots", thread: "", bots: this.botInfo() });
   }
 
   // Abort the thread's running bots; queued work ends when the current run does.
@@ -455,15 +461,17 @@ export class Core {
       t.chain = { runs: 0 };
     }
     const store = this.opts.store;
+    let message: Message | undefined;
     if (store) {
       if (!store.thread(threadId)) {
         const members = t.members ?? [];
         store.createThread({ id: threadId, kind: members.length > 1 ? "group" : "direct", title: text.slice(0, 60), members });
       }
       const stored: Author = author === "user" || author === "system" ? { kind: author } : { kind: "bot", botId: author };
-      this.lastStored = store.addMessage({ threadId, author: stored, text, kind: opts.kind });
+      message = store.addMessage({ threadId, author: stored, text, kind: opts.kind });
+      this.lastStored = message;
     }
-    this.emit({ kind: "message", thread: threadId, author, text });
+    this.emit({ kind: "message", thread: threadId, author, text, message });
     let targets: string[];
     if (opts.wake) {
       targets = opts.wake;
