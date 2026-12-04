@@ -67,8 +67,8 @@ function threadLine(thread: Thread, now: Date, timeZone: string): string {
   return `${thread.kind} "${thread.title}" · members: ${members} · ${thread.audience} · now ${nowText(now, timeZone)}`;
 }
 
-function wrap(tag: string, body: string, note: string | null): string {
-  return `<${tag}>\n${body}${note === null ? "" : "\n" + note}\n</${tag}>`;
+function withNote(body: string, note: string | null): string {
+  return note === null ? body : `${body}\n${note}`;
 }
 
 export function contextSections(input: {
@@ -109,21 +109,21 @@ export function contextSections(input: {
   }
 
   const rest: Record<string, string> = {};
-  if (state !== "") rest.state = wrap("state", state, null);
-  rest.thread = `<thread>${threadLine(input.thread, input.now, input.timeZone)}</thread>`;
+  if (state !== "") rest.state = state;
+  rest.thread = threadLine(input.thread, input.now, input.timeZone);
   const carry = input.carryOver?.trim() ?? "";
-  if (carry !== "") rest.carry_over = wrap("carry_over", carry, null);
+  if (carry !== "") rest.carry_over = carry;
 
   const restBytes = Object.values(rest).reduce((n, s) => n + bytes(s), 0);
-  if (memory !== "" && restBytes + bytes(wrap("memory", memory, memoryNote)) > TOTAL_CAP) {
+  if (memory !== "" && restBytes + bytes(withNote(memory, memoryNote)) > TOTAL_CAP) {
     memoryNote = cutLine;
     if (!notes.includes(cutLine)) notes.push(cutLine);
-    const overhead = bytes(wrap("memory", "", cutLine));
+    const overhead = bytes(withNote("", cutLine));
     memory = cutToBytes(memory, Math.max(0, TOTAL_CAP - restBytes - overhead));
   }
 
   const sections: Record<string, string> = {};
-  if (memory !== "") sections.memory = wrap("memory", memory, memoryNote);
+  if (memory !== "") sections.memory = withNote(memory, memoryNote);
   Object.assign(sections, rest);
   return { sections, notes };
 }

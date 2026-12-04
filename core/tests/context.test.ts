@@ -41,8 +41,7 @@ test("memory is capped at 4 KB and says grep reaches the rest", () => {
   writeFileSync(join(memoryDir, "MEMORY.md"), "# Memory\n" + "- a fact that is fairly long to fill the file quickly\n".repeat(200));
   const { sections, notes } = contextSections({ memoryDir, stateFile, thread, botId: "nami", now, timeZone: "Asia/Kolkata" });
   const memory = sections.memory;
-  assert.ok(memory.startsWith("<memory>\n"));
-  assert.ok(memory.endsWith("\n</memory>"));
+  assert.ok(!memory.includes("<memory>"));
   assert.ok(Buffer.byteLength(memory) < 4096 + 160);
   assert.match(memory, /cut here/);
   assert.match(memory, /grep in .*memory/);
@@ -84,11 +83,11 @@ test("sections carry their tags and the thread line has members and local time",
   assert.deepEqual(Object.keys(sections), ["memory", "state", "thread", "carry_over"]);
   assert.equal(
     sections.thread,
-    '<thread>group "Desk Fri 27 Nov" · members: nami (lead), luffy · private · now Fri 27 Nov 09:02 GMT+5:30</thread>',
+    'group "Desk Fri 27 Nov" · members: nami (lead), luffy · private · now Fri 27 Nov 09:02 GMT+5:30',
   );
-  assert.equal(sections.memory, "<memory>\n# Memory\n- Udit works in Jaipur [source: user; added: 2026-10-04]\n</memory>");
-  assert.equal(sections.state, "<state>\n# Open work\n- Reply to Priya with Tue/Wed slots\n</state>");
-  assert.equal(sections.carry_over, "<carry_over>\nPriya asked for slots.\n</carry_over>");
+  assert.equal(sections.memory, "# Memory\n- Udit works in Jaipur [source: user; added: 2026-10-04]");
+  assert.equal(sections.state, "# Open work\n- Reply to Priya with Tue/Wed slots");
+  assert.equal(sections.carry_over, "Priya asked for slots.");
 });
 
 test("no carry_over section without a carry-over", () => {
@@ -116,7 +115,7 @@ test("state is capped at 2 KB", () => {
   mkdirSync(join(stateFile, ".."), { recursive: true });
   writeFileSync(stateFile, "# Open work\n" + "- an item\n".repeat(400));
   const { sections, notes } = contextSections({ memoryDir, stateFile, thread, botId: "nami", now, timeZone: "Asia/Kolkata" });
-  const body = sections.state.slice("<state>\n".length, -"\n</state>".length);
+  const body = sections.state;
   assert.ok(Buffer.byteLength(body) <= 2048);
   assert.ok(notes.some((n) => /state file/.test(n)));
 });

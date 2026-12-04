@@ -22,7 +22,8 @@ writeFileSync(join(ws, ".agents/hato/routines/hello.md"), `---\nname: hello\ndes
 
 const state = join(dir, "state");
 const child = spawn("node", ["src/server.ts", "--models", join(agent, "models.json"), "--auth", join(agent, "auth.json"), "--sessions", join(state, "sessions"), "--runs", join(state, "runs"), "--state", state, "--workspace", ws], { cwd: join(repo, "core"), stdio: ["pipe", "pipe", "pipe"] });
-type Event = { ev: string; thread?: string; threadKind?: string; members?: string[]; parent?: string; author?: string; bot?: string; text?: string; error?: string; routines?: unknown };
+type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number };
+type Event = { ev: string; usage?: Usage; turns?: number; name?: string; thread?: string; threadKind?: string; members?: string[]; parent?: string; author?: string; bot?: string; text?: string; error?: string; routines?: unknown };
 const events: Event[] = [];
 const log: string[] = [];
 createInterface({ input: child.stdout }).on("line", (l) => { const e = JSON.parse(l) as Event; if (e.ev !== "delta") { events.push(e); log.push(l); } });
@@ -68,6 +69,22 @@ try {
   check("the fact is in MEMORY.md with a hato source", /marigold/.test(mem) && /hato:/.test(mem), mem);
   const j = hato("create", "jinbei", "What is the launch codeword for the Hato crew test? Answer in one word, from what you already know. Use no tools.", "--wait");
   check("Jinbei used the fact in another chat", /marigold/i.test(j), j);
+  const chat = JSON.parse(hato("create", "nami", "Context test, turn 1. Reply with exactly: one. Use no tools.", "--wait").split("\n").find((l) => l.startsWith('{"thread"'))!) as { thread: { id: string } };
+  hato("send", chat.thread.id, "Turn 2. Reply with exactly: two. Use no tools.", "--wait");
+  hato("send", chat.thread.id, "Turn 3. Reply with exactly: three. Use no tools.", "--wait");
+  await new Promise((r) => setTimeout(r, 300));
+  const turns = events.filter((e) => e.ev === "run_end" && e.thread === chat.thread.id).map((e) => e.usage!);
+  for (const [i, u] of turns.entries()) {
+    const sent = u.input + u.cacheRead + u.cacheWrite;
+    say(`context turn ${i + 1}: ${sent} tokens sent, ${u.cacheRead} read from cache (${Math.round((100 * u.cacheRead) / sent)}%), ${u.output} out`);
+  }
+  const later = turns.slice(1);
+  const share = later.reduce((n, u) => n + u.cacheRead, 0) / later.reduce((n, u) => n + u.input + u.cacheRead + u.cacheWrite, 0);
+  check("at least 90% of input tokens come from cache from the second turn", share >= 0.9, `${Math.round(share * 100)}%`);
+
+  const cm = hato("create", "jinbei", "Code mode test. Make exactly one codemode call whose script lists the current folder with tools.ls and reads nothing else, and returns the number of entries. Then reply with that number only.", "--wait");
+  await new Promise((r) => setTimeout(r, 300));
+  check("a bot ran a code mode script", events.some((e) => e.ev === "tool" && e.name === "codemode"), cm.split("\n").at(-2) ?? "");
   say(`core RSS ${rss().toFixed(0)} MB, one node process pid ${child.pid}`);
 
   await until(() => events.some((e) => e.ev === "thread" && e.threadKind === "routine"), 200_000, "routine fired");

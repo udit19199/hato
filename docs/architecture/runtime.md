@@ -72,7 +72,7 @@ await session.bindExtensions({ uiContext: hatoUi(runId) });
 - **Resource loader per bot:** loads the workspace `AGENTS.md`, the bot file's body, and only the skills the bot lists. It does not walk up from `cwd` (bot work folders sit under the workspace, so the workspace `AGENTS.md` is loaded once, explicitly).
 - **The Hato extension** is one factory, given to every session. It registers the `tool_call` gate (permissions.md §3), the `before_agent_start` context blocks, and the event mapping.
 - **MCP:** pi's MCP extension keeps its connections per extension instance (assumption A2). The core gives every session the same transports through `McpExtensionOptions.createTransport`, so each MCP server runs once. If A2 fails, MCP tools are wrapped as Hato custom tools that call one shared MCP client.
-- **Code mode:** off unless the bot file asks for it (requirements.md §7).
+- **Code mode:** on for every bot: the `codemode` tool is declared next to the other tools (pi mode `on`). Calls a script makes pass the same `tool_call` gate as direct calls.
 - **Live sessions:** disposed after 10 minutes idle, or least recently used first when more than 24 are live. Reopening reads the JSONL (about 10 ms; to measure, assumption A1).
 
 ## 6. Hand-offs and messages to other threads

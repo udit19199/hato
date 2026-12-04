@@ -13,6 +13,7 @@ const kindByTool: Record<string, ToolKind> = {
   list_threads: "read",
   read_thread: "read",
   search_threads: "read",
+  codemode: "read",
   write: "edit",
   edit: "edit",
   gmail_label: "edit",

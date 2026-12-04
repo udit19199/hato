@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import {
@@ -71,6 +71,13 @@ export type RunMetrics = {
 
 export const HOP_LIMIT = 8;
 export const SEND_DEPTH_LIMIT = 4;
+export const CHAIN_RUN_LIMIT = 12;
+export const RUN_TOOL_LIMIT = 40;
+export const RUN_TIME_LIMIT_MS = 15 * 60_000;
+export const CONCURRENT_RUNS = 8;
+export const LIVE_SESSIONS = 24;
+export const SESSION_IDLE_MS = 10 * 60_000;
+const AGENTS_FILE_CAP = 4096;
 
 export type Workspace = { dir: string; memoryDir: string; stateDir: string; timeZone: string };
 export type AskAnswer = { decision: "allow" | "allow_chat" | "deny"; note?: string };
@@ -97,6 +104,8 @@ type BotThreadState = {
   guardAbort: boolean;
   refused: { tool: string; label: string }[];
   carried: boolean;
+  lastUsed: number;
+  stopReason?: string;
 };
 
 type ThreadState = {
@@ -108,6 +117,7 @@ type ThreadState = {
   depth: number;
   allowed: Set<string>;
   unattended: boolean;
+  chain: { runs: number };
   waiters: (() => void)[];
   bots: Map<string, BotThreadState>;
   // Set by configureThread: the bots of this conversation and the folder sessions
@@ -171,6 +181,9 @@ export class Core {
   private readonly asks = new Map<string, { thread: string; resolve: (answer: AskAnswer) => void }>();
   private readonly memoryWriter?: { wrote(file: string): Promise<{ committed: boolean; conflict?: string }> };
   private lastStored?: Message;
+  private sweeper?: NodeJS.Timeout;
+  private running = 0;
+  private readonly slotWaiters: (() => void)[] = [];
   private askCount = 0;
   private draftCount = 0;
   private readonly draftsPath: string;
@@ -183,10 +196,34 @@ export class Core {
     this.bots = new Map(opts.bots.map((b) => [b.id, b]));
     this.runDir = opts.runDir;
     this.mcpServers = opts.mcpServers ?? {};
-    this.mcpExposure = opts.mcpExposure ?? "direct";
+    this.mcpExposure = opts.mcpExposure ?? "hybrid";
     this.draftsPath = join(opts.runDir, "drafts.jsonl");
     mkdirSync(opts.runDir, { recursive: true });
     if (opts.workspace) this.memoryWriter = createMemoryWriter(opts.workspace.memoryDir);
+    if (opts.sessionDir) this.sweeper = setInterval(() => this.sweepSessions(), 60_000).unref();
+  }
+
+  private sweepSessions(): void {
+    const live = [...this.threads.values()].flatMap((t) => [...t.bots.values()]).filter((st) => st.session && st.phase === "idle");
+    live.sort((a, b) => a.lastUsed - b.lastUsed);
+    const now = Date.now();
+    live.forEach((st, i) => {
+      if (now - st.lastUsed < SESSION_IDLE_MS && live.length - i <= LIVE_SESSIONS) return;
+      st.session?.dispose();
+      st.session = undefined;
+      st.sessionPromise = undefined;
+    });
+  }
+
+  private async slot(): Promise<void> {
+    if (this.running >= CONCURRENT_RUNS) await new Promise<void>((resolve) => this.slotWaiters.push(resolve));
+    else this.running++;
+  }
+
+  private release(): void {
+    const next = this.slotWaiters.shift();
+    if (next) next();
+    else this.running--;
   }
 
   private emit(e: CoreEvent): void {
@@ -211,9 +248,12 @@ export class Core {
 
   private mentioned(pool: string[], author: string, text: string): string[] {
     return pool.filter((id) => {
-      if (id === author || !this.bots.has(id)) return false;
-      const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      return new RegExp(`(?<![A-Za-z0-9_])@${escaped}(?![A-Za-z0-9_])`, "i").test(text);
+      const bot = this.bots.get(id);
+      if (id === author || !bot) return false;
+      return [id, ...(bot.mentions ?? [])].some((name) => {
+        const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        return new RegExp(`(?<![A-Za-z0-9_])@${escaped}(?![A-Za-z0-9_])`, "i").test(text);
+      });
     });
   }
 
@@ -232,6 +272,7 @@ export class Core {
       if (source.depth >= SEND_DEPTH_LIMIT) throw new Error(`Hop limit reached (${SEND_DEPTH_LIMIT}). Answer with what you have.`);
       t.depth = source.depth + 1;
       t.unattended = source.unattended;
+      t.chain = source.chain;
     }
     let wake: string[] = [];
     if (input.wake !== false) {
@@ -304,7 +345,7 @@ export class Core {
   thread(id: string): ThreadState {
     let t = this.threads.get(id);
     if (!t) {
-      t = { id, messages: [], lastSeq: 0, busy: 0, hops: 0, depth: 0, allowed: new Set(), unattended: false, waiters: [], bots: new Map() };
+      t = { id, messages: [], lastSeq: 0, busy: 0, hops: 0, depth: 0, allowed: new Set(), unattended: false, chain: { runs: 0 }, waiters: [], bots: new Map() };
       this.threads.set(id, t);
     }
     return t;
@@ -382,6 +423,7 @@ export class Core {
     if (author === "user") {
       t.hops = 0;
       t.depth = 0;
+      t.chain = { runs: 0 };
     }
     const store = this.opts.store;
     if (store) {
@@ -402,6 +444,8 @@ export class Core {
       // Same word rule as the app's mentionRange: no letter, number or underscore
       // directly before the @ or after the name, so names with spaces or dots work.
       targets = this.mentioned(t.members ?? [...this.bots.keys()], author, text);
+      const lead = t.members?.[0];
+      if (author === "user" && lead && this.mentioned([...this.bots.keys()], author, text).length === 0) targets = [lead];
       // Mentions in a bot's own messages are hand-offs and count against the hop
       // limit; over it, nobody is woken. User mentions are free.
       if (author !== "user" && targets.length > 0) {
@@ -419,14 +463,14 @@ export class Core {
   private botState(t: ThreadState, botId: string): BotThreadState {
     let st = t.bots.get(botId);
     if (!st) {
-      st = { seenSeq: 0, phase: "idle", pendingWake: false, toolOrder: new Map(), failedSigs: new Map(), turnCalls: 0, turnFailures: 0, badTurns: 0, guardAbort: false, refused: [], carried: false };
+      st = { seenSeq: 0, phase: "idle", pendingWake: false, toolOrder: new Map(), failedSigs: new Map(), turnCalls: 0, turnFailures: 0, badTurns: 0, guardAbort: false, refused: [], carried: false, lastUsed: 0 };
       t.bots.set(botId, st);
     }
     return st;
   }
 
   private wake(t: ThreadState, botId: string): void {
-    if (!this.bots.has(botId)) return;
+    if (!this.bots.has(botId) || t.chain.runs >= CHAIN_RUN_LIMIT) return;
     const st = this.botState(t, botId);
     // A wake during a run asks for exactly one more run when the current one
     // ends; its prompt is every thread message the bot has not seen yet, so
@@ -455,7 +499,12 @@ export class Core {
         st.pendingWake = false;
         st.seenSeq = t.lastSeq;
         const prompt = unseen.map((m) => `${m.author}: ${m.text}`).join("\n");
-        await this.runOnce(t, st, botId, session, prompt);
+        await this.slot();
+        try {
+          await this.runOnce(t, st, botId, session, prompt);
+        } finally {
+          this.release();
+        }
         if (!st.pendingWake) break;
       }
     } catch (err) {
@@ -529,11 +578,19 @@ export class Core {
     st.badTurns = 0;
     st.guardAbort = false;
     st.refused = [];
+    st.stopReason = undefined;
+    t.chain.runs++;
+    const timer = setTimeout(() => {
+      st.stopReason = "Stopped after 15 minutes";
+      void session.abort();
+    }, RUN_TIME_LIMIT_MS);
     try {
       await session.prompt(prompt);
     } catch (err) {
       run.error = err instanceof Error ? err.message : String(err);
     }
+    clearTimeout(timer);
+    st.lastUsed = Date.now();
     run.endMs = Date.now();
     run.declBytes = st.declBytes;
     run.declTools = st.declSnapshot?.map((t) => t.name ?? "?");
@@ -556,6 +613,7 @@ export class Core {
       }
     }
     if (st.guardAbort) run.error = "stopped after 3 turns of only failed tool calls";
+    if (st.stopReason) run.error = st.stopReason;
     this.emit({
       kind: "run_end",
       thread: t.id,
@@ -738,23 +796,30 @@ export class Core {
           logPath: join(this.runDir, "mcp.log"),
         }),
       );
-      if (this.mcpExposure !== "direct") {
-        factories.push(
-          createCodemodeExtension({
-            mode: this.mcpExposure === "codemode" ? "only" : "on",
-            inlineBudget: Number.MAX_SAFE_INTEGER,
-          }),
-        );
-      }
+    }
+    if (this.mcpExposure !== "direct") {
+      factories.push(
+        createCodemodeExtension({
+          mode: this.mcpExposure === "codemode" ? "only" : "on",
+          ...(mcpServerNames.length > 0 ? { inlineBudget: Number.MAX_SAFE_INTEGER } : {}),
+          models: false,
+        }),
+      );
     }
 
+    const agentsPath = ws ? join(ws.dir, "AGENTS.md") : undefined;
+    const agentsFile =
+      agentsPath && existsSync(agentsPath)
+        ? { path: agentsPath, content: Buffer.from(readFileSync(agentsPath)).subarray(0, AGENTS_FILE_CAP).toString("utf8") }
+        : undefined;
     const resourceLoader = new DefaultResourceLoader({
       cwd,
       agentDir,
       extensionFactories: factories as never[],
       additionalSkillPaths: [...(bot.skills ?? []), ...(t.skills?.[botId] ?? [])],
       noSkills: !(bot.skills && bot.skills.length > 0),
-      noContextFiles: true,
+      noContextFiles: !agentsFile,
+      agentsFilesOverride: () => ({ agentsFiles: agentsFile ? [agentsFile] : [] }),
       noPromptTemplates: true,
     });
     await resourceLoader.reload();
@@ -792,13 +857,13 @@ export class Core {
       : mcpServerNames.length > 0
         // An empty allowlist disables MCP tools too, so MCP bots use a denylist instead.
         ? { excludeTools: BUILT_INS.filter((name) => !(bot.tools ?? []).includes(name)) }
-        : { tools: [...bot.tools, ...added.map((tool) => tool.name)] };
+        : { tools: [...bot.tools, ...added.map((tool) => tool.name), ...(this.mcpExposure !== "direct" ? ["codemode"] : [])] };
 
     const { session } = await createAgentSession({
       cwd,
       agentDir,
       model,
-      thinkingLevel: "off",
+      thinkingLevel: bot.thinking ?? "off",
       modelRuntime: this.runtime,
       resourceLoader,
       ...toolSelection,
@@ -806,13 +871,13 @@ export class Core {
       sessionManager: this.opts.sessionDir
         ? SessionManager.continueRecent(cwd, this.opts.sessionDir(t.id, botId) + (episode && episode.n > 1 ? `-e${episode.n}` : ""))
         : SessionManager.inMemory(cwd),
-      settingsManager: SettingsManager.inMemory({ compaction: { enabled: false } }),
+      settingsManager: SettingsManager.inMemory({ compaction: { enabled: this.opts.sessionDir !== undefined } }),
     });
     sessionHolder.session = session;
     await session.bindExtensions({});
     // codemode registers defaultActive: false; nothing else activates it once MCP
     // tools are direct, so activate it explicitly.
-    if (mcpServerNames.length > 0 && this.mcpExposure !== "direct") {
+    if (this.mcpExposure !== "direct") {
       session.setActiveToolsByName([...session.getActiveToolNames(), "codemode"]);
     }
 
@@ -828,6 +893,10 @@ export class Core {
         const rec: ToolCallMetrics = { name: ev.toolName, args: ev.args, at: Date.now() };
         st.toolOrder.set(ev.toolCallId, rec);
         run.tools.push(rec);
+        if (run.tools.length > RUN_TOOL_LIMIT && !st.stopReason) {
+          st.stopReason = `Stopped after ${RUN_TOOL_LIMIT} tool calls`;
+          void session.abort();
+        }
       } else if (ev.type === "tool_execution_end") {
         const rec = st.toolOrder.get(ev.toolCallId);
         if (rec) {
@@ -905,6 +974,7 @@ export class Core {
   }
 
   dispose(): void {
+    clearInterval(this.sweeper);
     for (const t of this.threads.values()) {
       for (const st of t.bots.values()) {
         st.session?.dispose();

@@ -6,7 +6,7 @@
 import { createInterface } from "node:readline";
 import { existsSync, mkdirSync, readFileSync, watch } from "node:fs";
 import { join } from "node:path";
-import { ModelRuntime, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { ModelRuntime, type McpServerConfig, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Core, type AskAnswer, type CoreEvent, type Workspace } from "./core.ts";
 import { loadBot, type Bot } from "./bots.ts";
 import { calendarTools, type CalendarRequest } from "./calendar.ts";
@@ -62,6 +62,12 @@ const nameToKey = new Map<string, string>();
 // The bots of the last `bots` op that loaded, by key.
 const loadedBots = new Map<string, Bot>();
 const threadMembers = new Map<string, string[]>();
+
+const mcpPath = workspaceDir ? join(workspaceDir, ".agents", "mcp.json") : undefined;
+const mcpServers =
+  mcpPath && existsSync(mcpPath)
+    ? (JSON.parse(readFileSync(mcpPath, "utf8")) as { mcpServers: Record<string, McpServerConfig> }).mcpServers
+    : {};
 
 let defaultModel = "";
 let core: Core | undefined;
@@ -160,7 +166,7 @@ function forward(e: CoreEvent): void {
       send({ ev: "run_start", thread: e.thread, run: e.run, bot: botKey(e.bot) });
       break;
     case "run_end":
-      send({ ev: "run_end", thread: e.thread, run: e.run, bot: botKey(e.bot), text: e.text ?? "", error: e.error });
+      send({ ev: "run_end", thread: e.thread, run: e.run, bot: botKey(e.bot), text: e.text ?? "", error: e.error, turns: e.turns, usage: e.usage });
       break;
     case "delta":
       send({ ev: "delta", thread: e.thread, run: e.run, text: e.text });
@@ -204,7 +210,8 @@ function toBot(spec: BotSpec): Bot {
     };
   }
   const bot = loadBot(spec.file);
-  if (spec.skills?.length) bot.skills = spec.skills;
+  if (bot.skillNames && workspaceDir) bot.skills = bot.skillNames.map((name) => join(workspaceDir, ".agents", "skills", name));
+  else if (spec.skills?.length) bot.skills = spec.skills;
   return bot;
 }
 
@@ -216,7 +223,7 @@ function handle(op: Record<string, unknown>): void {
       const model = runtime.getModel(provider, rest.join("/"));
       if (!model) throw new Error(`unknown default model "${defaultModel}"`);
       if (!core) {
-        core = new Core({ runtime, model, bots: asBots(), runDir: runsRoot, sessionDir, onEvent: forward, store, workspace, extraTools });
+        core = new Core({ runtime, model, bots: asBots(), runDir: runsRoot, sessionDir, onEvent: forward, store, workspace, extraTools, mcpServers });
         if (store && stateDir) {
           control = serveControl(core.controlHost(), join(stateDir, "control.sock"));
           reloadRoutines();

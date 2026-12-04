@@ -17,7 +17,7 @@ Global coding rules apply (see home directory AGENTS.md).
 - Permissions: reads, Hato-only changes and reversible changes to the user's own data run without asking; anything other people see or that is permanent becomes a non-blocking proposal.
 - v1 mail is the user's own Gmail over IMAP with an app password; Google OAuth comes later if other users need it.
 - Tool rules from tests: bots see full tool descriptions, the bot file lists its tools (`hato.mcp`), hand-off is an `@bot` mention in the reply, MCP writes run in order and reads in parallel, repeated failing calls are cut off. Numbers: `docs/architecture/requirements.md` sections 6 and 7.
-- Code mode (model-written scripts for tool calls) is off by default: in a fair test (same input, 5 runs each) it was not faster and used 30-55 MB more. Sluice is a separate project, not part of the first version.
+- Code mode (model-written scripts for tool calls) is on for every bot (decided 4 Dec 2026). The 28 Nov test (same input, 5 runs each) found it no faster and 30-55 MB heavier; on 4 Dec the core used 194 MB with it against 174 MB without. Sluice is a separate project, not part of the first version.
 - Web access for bots is the model's built-in web search only; no paid scraping services.
 - UI direction: the Grok Bot layout, with craft after Emil Kowalski.
 - Priorities: bot memory across chats and scheduled runs first, on the Agent Memory Repo layout and dreaming so other tools can share it.
