@@ -94,7 +94,7 @@ function extraTools(bot: Bot): ToolDefinition[] {
 }
 
 const scheduler = store
-  ? new Scheduler({ store, fire: (routine) => requireCore().runRoutine(routine) })
+  ? new Scheduler({ store, fire: (routine) => requireCore().runRoutine(routine).finally(() => setImmediate(sendRoutines)) })
   : undefined;
 const routinesDir = workspaceDir ? join(workspaceDir, ".agents", "hato", "routines") : undefined;
 

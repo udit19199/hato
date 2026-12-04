@@ -610,7 +610,7 @@ export class Core {
         const stored = this.opts.store?.thread(t.id);
         if (ws && stored) {
           const stateFile = join(ws.dir, ".agents", "state", `${botId}.md`);
-          instructions += "\n\n" + hatoRules({ memoryDir: ws.memoryDir, stateFile });
+          instructions += "\n\n" + hatoRules({ memoryDir: ws.memoryDir, stateFile }) + `\nThis thread's id is ${t.id}.`;
           const { sections } = contextSections({
             memoryDir: ws.memoryDir,
             stateFile,
