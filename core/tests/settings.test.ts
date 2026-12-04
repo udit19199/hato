@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { connect } from "node:net";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import test from "node:test";
@@ -17,21 +17,43 @@ function bot(workspace: string, name: string): void {
   writeFileSync(join(folder, `${name}.md`), `---\nname: ${name}\ndescription: ${name} bot\n---\n\nYou are ${name}.\n`);
 }
 
-async function start(home: string) {
-  const state = process.platform === "darwin" ? join(home, "Library", "Application Support", "Hato") : join(home, "state", "hato");
-  const socket = join(state, "control.sock");
-  const child: ChildProcess = spawn("node", ["src/server.ts"], {
+const stateOf = (home: string) => (process.platform === "darwin" ? join(home, "Library", "Application Support", "Hato") : join(home, "state", "hato"));
+
+function spawnCore(home: string, args: string[]): ChildProcess {
+  return spawn("node", ["src/server.ts", ...args], {
     cwd: coreDir,
     env: { ...process.env, HOME: home, XDG_STATE_HOME: join(home, "state"), HATO_SERVER_FAUX: "1" },
-    stdio: "ignore",
+    stdio: ["ignore", "pipe", "pipe"],
   });
+}
+
+async function exitOf(home: string, args: string[] = []): Promise<{ code: number | null; stderr: string }> {
+  const child = spawnCore(home, args);
+  let stderr = "";
+  child.stdout?.resume();
+  child.stderr?.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+  const code = await new Promise<number | null>((resolve) => child.on("exit", resolve));
+  return { code, stderr };
+}
+
+async function start(home: string, args: string[] = []) {
+  const state = stateOf(home);
+  const socket = join(state, "control.sock");
+  const child = spawnCore(home, args);
+  child.stderr?.resume();
+  const output: Record<string, unknown>[] = [];
+  createInterface({ input: child.stdout! }).on("line", (line) => output.push(JSON.parse(line) as Record<string, unknown>));
   const deadline = Date.now() + 15_000;
-  while (!existsSync(socket)) {
+  let connection: Socket | undefined;
+  while (!connection) {
     assert.ok(Date.now() < deadline, "no socket");
     await new Promise((r) => setTimeout(r, 50));
+    connection = await new Promise<Socket | undefined>((resolve) => {
+      const attempt = connect(socket);
+      attempt.once("connect", () => resolve(attempt));
+      attempt.once("error", () => resolve(undefined));
+    });
   }
-  const connection = connect(socket);
-  await new Promise((r) => connection.once("connect", r));
   const pending = new Map<number, (reply: Reply) => void>();
   const events: ControlEvent[] = [];
   createInterface({ input: connection }).on("line", (line) => {
@@ -46,12 +68,13 @@ async function start(home: string) {
       pending.set(id, resolve);
       connection.write(`${JSON.stringify({ id, ...body })}\n`);
     });
+  const exited = new Promise((r) => child.on("exit", r));
   const stop = async () => {
     connection.end();
     child.kill("SIGTERM");
-    await new Promise((r) => child.on("exit", r));
+    await exited;
   };
-  return { state, call, events, stop, kill: () => child.kill() };
+  return { state, socket, call, events, output, stop, exited, kill: (signal?: NodeJS.Signals) => child.kill(signal) };
 }
 
 const settings = async (core: Awaited<ReturnType<typeof start>>) => (await core.call({ cmd: "settings" })).result as SettingsInfo;
@@ -130,5 +153,105 @@ test("set workspace reloads the bots, bad values change nothing and settings sur
   const kept = await settings(core);
   assert.deepEqual([kept.workspace, kept.model, kept.memory], [other, "faux/m", home]);
   assert.deepEqual(await names(), ["gamma"]);
+  await core.stop();
+});
+
+function tempHome(t: test.TestContext): string {
+  const home = mkdtempSync("/tmp/h-");
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  return home;
+}
+
+test("a second core on the same state folder exits and the first keeps its socket", async (t) => {
+  const home = tempHome(t);
+  const first = await start(home);
+  t.after(() => first.kill());
+  const second = await exitOf(home);
+  assert.equal(second.code, 1);
+  assert.match(second.stderr, /^Hato's core is already running\.$/m);
+  assert.equal((await settings(first)).workspace, join(home, "Hato"));
+  await first.stop();
+  assert.equal(existsSync(first.socket), false);
+});
+
+test("a socket left by a killed core is replaced", async (t) => {
+  const home = tempHome(t);
+  const first = await start(home);
+  first.kill("SIGKILL");
+  await first.exited;
+  assert.equal(existsSync(first.socket), true);
+  const second = await start(home);
+  t.after(() => second.kill());
+  assert.equal((await settings(second)).stateDir, second.state);
+  await second.stop();
+});
+
+test("a socket that cannot be opened stops the core with a message", async (t) => {
+  const home = tempHome(t);
+  mkdirSync(join(stateOf(home), "control.sock", "taken"), { recursive: true });
+  const result = await exitOf(home);
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /^Hato's core could not open its socket at .+control\.sock: /m);
+});
+
+test("an unknown --model stops the core, and an existing state folder becomes private", async (t) => {
+  const home = tempHome(t);
+  mkdirSync(stateOf(home), { recursive: true, mode: 0o755 });
+  const result = await exitOf(home, ["--model", "faux/nope"]);
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /^Unknown model "faux\/nope"\.$/m);
+  assert.equal(statSync(stateOf(home)).mode & 0o777, 0o700);
+});
+
+test("the first start creates the bots folder; a missing stored workspace is reported once and watched until it appears", async (t) => {
+  const home = tempHome(t);
+  let core = await start(home);
+  t.after(() => core.kill());
+  assert.equal(existsSync(join(home, "Hato", ".agents", "bots")), true);
+  await core.stop();
+
+  rmSync(join(home, "Hato"), { recursive: true });
+  core = await start(home);
+  assert.equal(existsSync(join(home, "Hato")), false);
+  const errors = () => core.output.filter((line) => line.ev === "error");
+  const deadline = Date.now() + 5_000;
+  while (errors().length === 0) {
+    assert.ok(Date.now() < deadline, "no error event");
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  assert.deepEqual(errors(), [{ ev: "error", message: `The workspace folder "${join(home, "Hato")}" does not exist.` }]);
+  assert.deepEqual((await core.call({ cmd: "bots" })).result, []);
+
+  bot(join(home, "Hato"), "alpha");
+  for (;;) {
+    const listed = (await core.call({ cmd: "bots" })).result as { id: string }[];
+    if (listed.length > 0) {
+      assert.deepEqual(listed.map((b) => b.id), ["alpha"]);
+      break;
+    }
+    assert.ok(Date.now() < deadline + 10_000, "the new bots folder was not picked up");
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  await core.stop();
+});
+
+test("a set that fails partway changes nothing", async (t) => {
+  const home = mkdtempSync("/tmp/h-");
+  const other = join(home, "other");
+  bot(join(home, "Hato"), "alpha");
+  bot(other, "gamma");
+  const locked = join(other, ".agents", "bots");
+  chmodSync(locked, 0);
+  t.after(() => {
+    chmodSync(locked, 0o755);
+    rmSync(home, { recursive: true, force: true });
+  });
+  const core = await start(home);
+  t.after(() => core.kill());
+  const refused = await core.call({ cmd: "set", key: "workspace", value: other });
+  assert.equal(refused.ok, false);
+  assert.match(refused.error ?? "", /EACCES/);
+  assert.equal((await settings(core)).workspace, join(home, "Hato"));
+  assert.deepEqual(((await core.call({ cmd: "bots" })).result as { id: string }[]).map((b) => b.id), ["alpha"]);
   await core.stop();
 });

@@ -4,7 +4,7 @@
 // by the app's UUID in the protocol; inside the core a bot's id is its name,
 // because that is what people type after @.
 import { createInterface } from "node:readline";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, watch, type FSWatcher } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, watch } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { ModelRuntime, type McpServerConfig } from "@earendil-works/pi-coding-agent";
@@ -13,7 +13,7 @@ import { loadBot, type Bot } from "./bots.ts";
 import type { Mode, RoutineInfo, SettingKey, SettingsInfo, Store } from "./domain.ts";
 import { expandTilde } from "./permissions.ts";
 import { loadRoutines, Scheduler, type Routine } from "./routines.ts";
-import { serveControl } from "./socket.ts";
+import { claimSocket, serveControl } from "./socket.ts";
 import { defaultStateDir } from "./state-dir.ts";
 import { openStore } from "./store.ts";
 
@@ -25,7 +25,16 @@ const stdio = process.argv.includes("--stdio");
 const flagState = argValue("--state");
 const stateRoot = flagState ?? defaultStateDir();
 const stateDir = stdio && !flagState ? undefined : stateRoot;
-if (stateDir) mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+function fail(message: string): never {
+  console.error(message);
+  process.exit(1);
+}
+const socketPath = stateDir ? join(stateDir, "control.sock") : undefined;
+if (stateDir) {
+  mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  chmodSync(stateDir, 0o700);
+}
+if (socketPath && !(await claimSocket(socketPath))) fail("Hato's core is already running.");
 const olderAppFolder = join(stateRoot, "pi", "agent");
 const authFolder = process.platform === "darwin" && existsSync(join(olderAppFolder, "models.json")) ? olderAppFolder : stateRoot;
 const modelsFile = argValue("--models") ?? join(authFolder, "models.json");
@@ -36,7 +45,9 @@ mkdirSync(sessionsRoot, { recursive: true });
 mkdirSync(runsRoot, { recursive: true });
 
 const store: Store | undefined = stateDir ? openStore(join(stateDir, "hato.db")) : undefined;
-let workspaceDir: string = argValue("--workspace") ?? (stdio ? "" : (store?.getSetting("workspace") ?? join(homedir(), "Hato")));
+const flagWorkspace = argValue("--workspace");
+const storedWorkspace = store?.getSetting("workspace");
+let workspaceDir: string = flagWorkspace ?? (stdio ? "" : (storedWorkspace ?? join(homedir(), "Hato")));
 let memorySetting = argValue("--memory") ?? store?.getSetting("memory") ?? "";
 
 function workspaceFor(dir: string): Workspace {
@@ -83,7 +94,7 @@ let defaultModel = "";
 let core: Core | undefined;
 let control: { close(): void } | undefined;
 let routines: Routine[] = [];
-let watchers: FSWatcher[] = [];
+let watchers: { close(): void }[] = [];
 
 const scheduler = store
   ? new Scheduler({ store, fire: (routine) => requireCore().runRoutine(routine).finally(() => setImmediate(sendRoutines)) })
@@ -106,10 +117,16 @@ function runRoutine(id: string): void {
   void requireCore().runRoutine(routine);
 }
 
+function routinesIn(dir: string): ReturnType<typeof loadRoutines> | undefined {
+  return dir && scheduler ? loadRoutines(join(dir, ".agents", "hato", "routines")) : undefined;
+}
+
 function reloadRoutines(): void {
-  const routinesDir = agentsPath("hato", "routines");
-  if (!routinesDir || !scheduler) return;
-  const loaded = loadRoutines(routinesDir);
+  useRoutines(routinesIn(workspaceDir));
+}
+
+function useRoutines(loaded: ReturnType<typeof loadRoutines> | undefined): void {
+  if (!loaded || !scheduler) return;
   routines = loaded.routines;
   for (const message of loaded.errors) send({ ev: "error", message });
   scheduler.setRoutines(routines);
@@ -227,22 +244,31 @@ function settingsInfo(): SettingsInfo {
   };
 }
 
-function loadBots(): void {
-  const botsDir = agentsPath("bots");
-  const skillsDir = agentsPath("skills");
-  handle({
-    op: "bots",
-    bots:
-      botsDir && existsSync(botsDir)
-        ? readdirSync(botsDir)
-            .filter((name) => name.endsWith(".md"))
-            .map((name) => ({ key: name.slice(0, -3), file: join(botsDir, name), skills: skillsDir && existsSync(skillsDir) ? [skillsDir] : undefined }))
-        : [],
-  });
+function botSpecs(dir: string): BotSpec[] {
+  const botsDir = join(dir, ".agents", "bots");
+  const skillsDir = join(dir, ".agents", "skills");
+  if (!dir || !existsSync(botsDir)) return [];
+  const skills = existsSync(skillsDir) ? [skillsDir] : undefined;
+  return readdirSync(botsDir)
+    .filter((name) => name.endsWith(".md"))
+    .map((name) => ({ key: name.slice(0, -3), file: join(botsDir, name), skills }));
 }
 
-function watchFolder(dir: string | undefined, reload: () => void): void {
-  if (!dir || !existsSync(dir)) return;
+function loadBots(): void {
+  handle({ op: "bots", bots: botSpecs(workspaceDir) });
+}
+
+function watchFolder(dir: string, reload: () => void): void {
+  if (!existsSync(dir)) {
+    const poll = setInterval(() => {
+      if (!existsSync(dir)) return;
+      clearInterval(poll);
+      reload();
+      watchFolder(dir, reload);
+    }, 1000);
+    watchers.push({ close: () => clearInterval(poll) });
+    return;
+  }
   let timer: NodeJS.Timeout | undefined;
   watchers.push(
     watch(dir, () => {
@@ -255,8 +281,9 @@ function watchFolder(dir: string | undefined, reload: () => void): void {
 function watchFolders(): void {
   for (const watcher of watchers) watcher.close();
   watchers = [];
-  watchFolder(agentsPath("hato", "routines"), reloadRoutines);
-  if (!stdio) watchFolder(agentsPath("bots"), loadBots);
+  if (!workspaceDir) return;
+  if (scheduler) watchFolder(join(workspaceDir, ".agents", "hato", "routines"), reloadRoutines);
+  if (!stdio) watchFolder(join(workspaceDir, ".agents", "bots"), loadBots);
 }
 
 function startCore(): void {
@@ -277,6 +304,7 @@ function startCore(): void {
       setSetting: (key, value) => applySetting(store, key, value),
     }),
     join(stateDir, "control.sock"),
+    (err) => fail(`Hato's core could not open its socket at ${join(stateDir, "control.sock")}: ${err.message}`),
   );
   reloadRoutines();
   scheduler?.start();
@@ -290,32 +318,29 @@ function folderSetting(value: string, allowEmpty: boolean): string {
   return folder;
 }
 
-function applyWorkspace(dir: string): void {
-  workspaceDir = dir;
-  mcpServers = loadMcpServers();
-  requireCore().setWorkspace(workspaceFor(dir), mcpServers);
-  if (!stdio) loadBots();
-  reloadRoutines();
-  watchFolders();
-}
-
 function applySetting(db: Store, key: SettingKey, value: string): SettingsInfo {
-  let stored = value;
+  const c = requireCore();
   if (key === "model") {
     const model = findModel(value);
     if (!model) throw new Error(`Unknown model "${value}".`);
     defaultModel = value;
-    requireCore().setModel(model);
-  } else if (key === "workspace") {
-    stored = folderSetting(value, false);
-    applyWorkspace(stored);
+    c.setModel(model);
+    db.setSetting(key, value);
   } else {
-    stored = folderSetting(value, true);
-    memorySetting = stored;
-    applyWorkspace(workspaceDir);
+    const folder = folderSetting(value, key === "memory");
+    const dir = key === "workspace" ? folder : workspaceDir;
+    const bots = stdio ? undefined : botSpecs(dir);
+    const found = routinesIn(dir);
+    if (key === "workspace") workspaceDir = folder;
+    else memorySetting = folder;
+    mcpServers = loadMcpServers();
+    c.setWorkspace(workspaceFor(workspaceDir), mcpServers);
+    if (bots) handle({ op: "bots", bots });
+    useRoutines(found);
+    watchFolders();
+    db.setSetting(key, folder);
   }
-  db.setSetting(key, stored);
-  requireCore().announceSettings(settingsInfo());
+  c.announceSettings(settingsInfo());
   return settingsInfo();
 }
 
@@ -438,8 +463,16 @@ function shutdown(): never {
 if (stdio) {
   rl.on("close", shutdown);
 } else {
-  defaultModel = argValue("--model") ?? store?.getSetting("model") ?? "";
+  const flagModel = argValue("--model");
+  if (flagModel !== undefined && !findModel(flagModel)) fail(`Unknown model "${flagModel}".`);
+  defaultModel = flagModel ?? store?.getSetting("model") ?? "";
   if (!findModel(defaultModel)) defaultModel = "";
+  if (flagWorkspace === undefined && storedWorkspace === undefined) {
+    mkdirSync(join(workspaceDir, ".agents", "bots"), { recursive: true });
+    store?.setSetting("workspace", workspaceDir);
+  } else if (!existsSync(workspaceDir)) {
+    send({ ev: "error", message: `The workspace folder "${workspaceDir}" does not exist.` });
+  }
   loadBots();
   startCore();
   process.on("SIGTERM", shutdown);

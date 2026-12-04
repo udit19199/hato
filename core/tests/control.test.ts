@@ -196,9 +196,9 @@ class FakeHost implements ControlHost {
     ];
   }
 
-  send(input: Parameters<ControlHost["send"]>[0]): Message {
+  send(input: Parameters<ControlHost["send"]>[0]): { message: Message; started: boolean } {
     this.sent.push(input);
-    return this.store.addMessage({ threadId: input.threadId, author: input.author, text: input.text });
+    return { message: this.store.addMessage({ threadId: input.threadId, author: input.author, text: input.text }), started: false };
   }
 
   stopped: string[] = [];
@@ -409,7 +409,7 @@ test("the socket serves threads, send, create, read and events over a 0600 file"
   const { host, desk, plans } = setup();
   const dir = tempDir(t, "hato-ctl-");
   const path = join(dir, "control.sock");
-  const server = serveControl(host, path);
+  const server = serveControl(host, path, (err) => assert.fail(err));
   t.after(() => server.close());
   await ready(path);
   assert.equal(statSync(path).mode & 0o777, 0o600);
@@ -484,7 +484,7 @@ test("close removes the socket file", async (t) => {
   const { host } = setup();
   const dir = tempDir(t, "hato-ctl-");
   const path = join(dir, "control.sock");
-  const server = serveControl(host, path);
+  const server = serveControl(host, path, (err) => assert.fail(err));
   await ready(path);
   server.close();
   assert.equal(existsSync(path), false);

@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, unlinkSync } from "node:fs";
-import { createServer } from "node:net";
+import { mkdirSync, statSync, unlinkSync } from "node:fs";
+import { connect, createServer } from "node:net";
 import { dirname } from "node:path";
 import { createInterface } from "node:readline";
 import { SETTING_KEYS, type AskAnswer, type ControlEvent, type ControlHost } from "./domain.ts";
@@ -73,8 +73,10 @@ function run(host: ControlHost, req: Request): unknown {
       }).messages;
     case "search":
       return searchThreads(host, { query: req.query ?? "", limit: req.limit });
-    case "send":
-      return sendToThread(host, { threadId: req.threadId ?? "", text: req.text ?? "" }).message;
+    case "send": {
+      const sent = sendToThread(host, { threadId: req.threadId ?? "", text: req.text ?? "" });
+      return { ...sent.message, started: sent.started };
+    }
     case "create": {
       const bots = req.bots ?? [];
       return createThread(host, {
@@ -103,9 +105,22 @@ function run(host: ControlHost, req: Request): unknown {
   }
 }
 
-export function serveControl(host: ControlHost, socketPath: string): { close(): void } {
+export function claimSocket(socketPath: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const probe = connect(socketPath);
+    probe.once("connect", () => {
+      probe.destroy();
+      resolve(false);
+    });
+    probe.once("error", (err: NodeJS.ErrnoException) => {
+      if (err.code === "ECONNREFUSED" || (err.code === "ENOTSOCK" && statSync(socketPath).isFile())) unlinkSync(socketPath);
+      resolve(true);
+    });
+  });
+}
+
+export function serveControl(host: ControlHost, socketPath: string, onError: (err: Error) => void): { close(): void } {
   mkdirSync(dirname(socketPath), { recursive: true });
-  if (existsSync(socketPath)) unlinkSync(socketPath);
   const server = createServer((socket) => {
     let unsubscribe: (() => void) | undefined;
     const reply = (line: unknown) => socket.write(`${JSON.stringify(line)}\n`);
@@ -136,13 +151,9 @@ export function serveControl(host: ControlHost, socketPath: string): { close(): 
       }
     });
   });
+  server.once("error", onError);
   const umask = process.umask(0o177);
   server.listen(socketPath);
   process.umask(umask);
-  return {
-    close() {
-      server.close();
-      if (existsSync(socketPath)) unlinkSync(socketPath);
-    },
-  };
+  return { close: () => server.close() };
 }
