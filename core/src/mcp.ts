@@ -11,9 +11,8 @@ type Response = { result: unknown } | { error: { code: number; message: string }
 const VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
 function validate(schema: InputSchema, args: Record<string, unknown>): string | undefined {
-  for (const key of schema.required) {
-    if (args[key] === undefined) return `Missing argument "${key}".`;
-  }
+  const missing = schema.required.find((key) => args[key] === undefined);
+  if (missing) return `Missing argument "${missing}".`;
   for (const [key, value] of Object.entries(args)) {
     const property = schema.properties[key];
     if (!property) return `Unknown argument "${key}".`;
@@ -23,31 +22,21 @@ function validate(schema: InputSchema, args: Record<string, unknown>): string | 
         : property.type === "array"
           ? Array.isArray(value) && value.every((item) => typeof item === "string")
           : typeof value === property.type && (!property.enum || property.enum.includes(value as string));
-    if (!valid) {
-      const expected = property.enum ? `one of ${property.enum.join(", ")}` : `of type ${property.type}`;
-      return `Argument "${key}" must be ${expected}.`;
-    }
+    if (!valid) return `Argument "${key}" must be ${property.enum ? `one of ${property.enum.join(", ")}` : `of type ${property.type}`}.`;
   }
 }
 
-function toolResult(text: string, isError = false): Response {
-  return { result: { content: [{ type: "text", text }], isError } };
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function invalidParams(message: string): Response {
-  return { error: { code: -32602, message } };
-}
+const toolResult = (text: string, isError = false): Response => ({ result: { content: [{ type: "text", text }], isError } });
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const failure = (code: number, message: string): Response => ({ error: { code, message } });
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 async function callTool(socketPath: string, params: unknown, open: Open): Promise<Response> {
-  if (!isObject(params)) return invalidParams("Params must be an object.");
+  if (!isObject(params)) return failure(-32602, "Params must be an object.");
   const tool = tools.find((candidate) => candidate.name === params.name);
-  if (!tool) return invalidParams(`Unknown tool "${String(params.name)}".`);
+  if (!tool) return failure(-32602, `Unknown tool "${String(params.name)}".`);
   const args = params.arguments ?? {};
-  if (!isObject(args)) return invalidParams('"arguments" must be an object.');
+  if (!isObject(args)) return failure(-32602, '"arguments" must be an object.');
   const invalid = validate(tool.inputSchema, args);
   if (invalid) return toolResult(invalid, true);
   const connection = await connectCore(socketPath).catch(() => undefined);
@@ -57,7 +46,7 @@ async function callTool(socketPath: string, params: unknown, open: Open): Promis
   try {
     return toolResult(await tool.run(connection, args));
   } catch (err) {
-    return toolResult(err instanceof Error ? err.message : String(err), true);
+    return toolResult(errorText(err), true);
   } finally {
     open.connections.delete(connection);
     connection.close();
@@ -68,31 +57,17 @@ async function handle(socketPath: string, request: Request, open: Open): Promise
   switch (request.method) {
     case "initialize": {
       const asked = isObject(request.params) ? request.params.protocolVersion : undefined;
-      return {
-        result: {
-          protocolVersion: typeof asked === "string" && VERSIONS.includes(asked) ? asked : VERSIONS[0],
-          capabilities: { tools: {} },
-          serverInfo: { name: "hato", version: "1.0.0" },
-        },
-      };
+      const protocolVersion = typeof asked === "string" && VERSIONS.includes(asked) ? asked : VERSIONS[0];
+      return { result: { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "hato", version: "1.0.0" } } };
     }
     case "ping":
       return { result: {} };
     case "tools/list":
-      return {
-        result: {
-          tools: tools.map((tool) => ({
-            name: tool.name,
-            description: tool.description,
-            inputSchema: tool.inputSchema,
-            annotations: { readOnlyHint: tool.readOnly },
-          })),
-        },
-      };
+      return { result: { tools: tools.map(({ name, description, inputSchema, readOnly }) => ({ name, description, inputSchema, annotations: { readOnlyHint: readOnly } })) } };
     case "tools/call":
       return callTool(socketPath, request.params, open);
     default:
-      return { error: { code: -32601, message: `Unknown method "${String(request.method)}".` } };
+      return failure(-32601, `Unknown method "${String(request.method)}".`);
   }
 }
 
@@ -109,18 +84,14 @@ export function serveMcp(input: Readable, output: Writable, socketPath: string):
     try {
       request = JSON.parse(line);
     } catch {
-      write(null, { error: { code: -32700, message: "Invalid JSON." } });
-      return;
+      return write(null, failure(-32700, "Invalid JSON."));
     }
-    if (!isObject(request)) {
-      write(null, { error: { code: -32600, message: Array.isArray(request) ? "Batches are not supported." : "Invalid request." } });
-      return;
-    }
+    if (!isObject(request)) return write(null, failure(-32600, Array.isArray(request) ? "Batches are not supported." : "Invalid request."));
     if (request.id === undefined) return;
     const id = request.id as Id;
     handle(socketPath, request, open).then(
       (response) => write(id, response),
-      (err: unknown) => write(id, { error: { code: -32603, message: err instanceof Error ? err.message : String(err) } }),
+      (err: unknown) => write(id, failure(-32603, errorText(err))),
     );
   });
 }
