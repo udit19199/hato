@@ -107,12 +107,8 @@ impl Launch {
         }
     }
 
-    pub fn state_dir(&self) -> PathBuf {
-        self.socket.parent().map(Path::to_path_buf).unwrap_or_default()
-    }
-
     pub fn log_file(&self) -> PathBuf {
-        self.state_dir().join("logs/core.log")
+        self.socket.parent().map(Path::to_path_buf).unwrap_or_default().join("logs/core.log")
     }
 
     pub fn should_start(&self) -> bool {

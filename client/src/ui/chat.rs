@@ -3,7 +3,7 @@ use rune_kit::{Button, ButtonVariant, Checkbox, Markdown, MarkdownStyle, Segment
 
 use super::theme::{BAR_HEIGHT, GUTTER, MEASURE, READING_WIDTH, SEGMENT_PADDING, STACK_GAP, Theme, actions};
 use super::{App, Strip, ask};
-use crate::model::{Run, RunError};
+use crate::model::{Run, RunError, ToolUse};
 use crate::protocol::{Author, Message, MessageKind, Mode, Thread};
 
 const MODES: [(Mode, &str); 3] = [(Mode::Supervised, "Supervised"), (Mode::Auto, "Auto"), (Mode::Full, "Full access")];
@@ -136,23 +136,27 @@ fn message(m: &Message, t: &Theme) -> El {
     }
 }
 
-fn tool_line(name: &str, ms: f64, is_error: bool, t: &Theme) -> El {
-    let ink = if is_error { t.k.c.danger.fg } else { t.muted };
-    text(format!("{name} · {} ms", ms.round() as u64)).font(t.k.ty.mono).color(ink)
+fn tool_line(tool: &ToolUse, t: &Theme) -> El {
+    let ink = if tool.is_error { t.k.c.danger.fg } else { t.muted };
+    text(format!("{} · {} ms", tool.name, tool.ms.round() as u64)).font(t.k.ty.mono).color(ink)
 }
 
-fn running(run: &Run, t: &Theme) -> El {
-    let working = row()
-        .key("working")
+fn busy(key: &str, label: String, shown: &str, t: &Theme) -> El {
+    row()
+        .key(key)
         .role("status")
-        .label(format!("{} is working", run.bot))
+        .label(label)
         .gap(6.0)
         .center_y()
         .child(Spinner::new().size(12.0).color(t.muted).build(&t.k))
-        .child(text("working").font(t.meta).color(t.muted).a11y_hidden());
+        .child(text(shown).font(t.meta).color(t.muted).a11y_hidden())
+}
+
+fn running(run: &Run, t: &Theme) -> El {
+    let working = busy("working", format!("{} is working", run.bot), "working", t);
     let mut body = col().w_full().gap(8.0);
     if !run.tools.is_empty() {
-        body = body.child(col().key("tools").gap(2.0).children(run.tools.iter().map(|u| tool_line(&u.name, u.ms, u.is_error, t))));
+        body = body.child(col().key("tools").gap(2.0).children(run.tools.iter().map(|u| tool_line(u, t))));
     }
     if !run.text.is_empty() {
         body = body.child(markdown(&run.text, true, t));
@@ -170,21 +174,11 @@ fn failed(error: &RunError, t: &Theme) -> El {
 }
 
 fn older(t: &Theme) -> El {
-    row()
-        .key("older")
-        .role("status")
-        .label("Loading earlier messages")
-        .w_full()
-        .center()
-        .gap(6.0)
-        .no_scroll_anchor()
-        .on_visible(|s: &mut App, on: bool, _: &mut Tx| {
-            if on {
-                s.load_older();
-            }
-        })
-        .child(Spinner::new().size(12.0).color(t.muted).build(&t.k))
-        .child(text("Loading earlier messages").font(t.meta).color(t.muted).a11y_hidden())
+    busy("older", "Loading earlier messages".into(), "Loading earlier messages", t).w_full().center().no_scroll_anchor().on_visible(|s: &mut App, on: bool, _: &mut Tx| {
+        if on {
+            s.load_older();
+        }
+    })
 }
 
 pub fn view(s: &App, thread: &Thread, t: &Theme) -> El {

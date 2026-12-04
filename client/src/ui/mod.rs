@@ -233,13 +233,10 @@ impl App {
     }
 
     pub fn toggle_bot(&mut self, bot: &str) {
-        if let Screen::NewChat(picked) = &mut self.screen {
-            match picked.iter().position(|b| b == bot) {
-                Some(at) => {
-                    picked.remove(at);
-                }
-                None => picked.push(bot.to_string()),
-            }
+        let Screen::NewChat(picked) = &mut self.screen else { return };
+        match picked.iter().position(|b| b == bot) {
+            Some(at) => drop(picked.remove(at)),
+            None => picked.push(bot.to_string()),
         }
     }
 
