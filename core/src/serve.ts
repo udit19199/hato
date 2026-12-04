@@ -1,16 +1,13 @@
-// The one core process the Mac app runs: JSON lines on stdin/stdout, one object
-// per line. stdin takes ops (config/bots/thread/post/stop/drop/shutdown), stdout
-// carries only protocol events; anything diagnostic goes to stderr. Bots are keyed
-// by the app's UUID in the protocol; inside the core a bot's id is its name,
-// because that is what people type after @.
+// JSON lines: stdin takes ops from a parent app (--stdio), stdout carries only `ev` events, diagnostics go to
+// stderr. The parent keys bots by its own ids; inside the core a bot's id is its name, what people type after @.
 import { createInterface } from "node:readline";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, watch } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { ModelRuntime, type McpServerConfig } from "@earendil-works/pi-coding-agent";
-import { Core, type AskAnswer, type CoreEvent, type Workspace } from "./core.ts";
+import { Core, type CoreEvent, type Workspace } from "./core.ts";
 import { loadBot, type Bot } from "./bots.ts";
-import type { Mode, RoutineInfo, SettingKey, SettingsInfo, Store } from "./domain.ts";
+import type { AskAnswer, Mode, SettingKey, SettingsInfo, Store } from "./domain.ts";
 import { expandTilde } from "./permissions.ts";
 import { loadRoutines, Scheduler, type Routine } from "./routines.ts";
 import { claimSocket, serveControl } from "./socket.ts";
@@ -21,88 +18,73 @@ function argValue(flag: string): string | undefined {
   const i = process.argv.indexOf(flag);
   return i >= 0 ? process.argv[i + 1] : undefined;
 }
-const stdio = process.argv.includes("--stdio");
-const flagState = argValue("--state");
-const stateRoot = flagState ?? defaultStateDir();
-const stateDir = stdio && !flagState ? undefined : stateRoot;
 function fail(message: string): never {
   console.error(message);
   process.exit(1);
 }
-const socketPath = stateDir ? join(stateDir, "control.sock") : undefined;
-if (stateDir) {
-  mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-  chmodSync(stateDir, 0o700);
+const log = (msg: string) => console.error(`[server] ${msg}`);
+function send(obj: Record<string, unknown>): void {
+  process.stdout.write(`${JSON.stringify(obj)}\n`);
 }
-if (socketPath && !(await claimSocket(socketPath))) fail("Hato's core is already running.");
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+const stdio = process.argv.includes("--stdio");
+const stateRoot = argValue("--state") ?? defaultStateDir();
+const stateful = !stdio || process.argv.includes("--state");
+const socketPath = join(stateRoot, "control.sock");
+if (stateful) {
+  mkdirSync(stateRoot, { recursive: true, mode: 0o700 });
+  chmodSync(stateRoot, 0o700);
+  if (!(await claimSocket(socketPath))) fail("Hato's core is already running.");
+}
 const olderAppFolder = join(stateRoot, "pi", "agent");
 const authFolder = process.platform === "darwin" && existsSync(join(olderAppFolder, "models.json")) ? olderAppFolder : stateRoot;
-const modelsFile = argValue("--models") ?? join(authFolder, "models.json");
-const authFile = argValue("--auth") ?? join(authFolder, "auth.json");
 const sessionsRoot = argValue("--sessions") ?? join(stateRoot, "sessions");
 const runsRoot = argValue("--runs") ?? join(stateRoot, "runs");
 mkdirSync(sessionsRoot, { recursive: true });
 mkdirSync(runsRoot, { recursive: true });
 
-const store: Store | undefined = stateDir ? openStore(join(stateDir, "hato.db")) : undefined;
+const store = stateful ? openStore(join(stateRoot, "hato.db")) : undefined;
 const flagWorkspace = argValue("--workspace");
 const storedWorkspace = store?.getSetting("workspace");
-let workspaceDir: string = flagWorkspace ?? (stdio ? "" : (storedWorkspace ?? join(homedir(), "Hato")));
+let workspaceDir = flagWorkspace ?? (stdio ? "" : (storedWorkspace ?? join(homedir(), "Hato")));
 let memorySetting = argValue("--memory") ?? store?.getSetting("memory") ?? "";
-
-function workspaceFor(dir: string): Workspace {
-  return {
-    dir,
-    memoryDir: memorySetting || join(dir, "memory"),
-    stateDir: stateRoot,
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-  };
-}
-
-function agentsPath(...parts: string[]): string | undefined {
-  return workspaceDir ? join(workspaceDir, ".agents", ...parts) : undefined;
-}
-
-const log = (msg: string) => console.error(`[server] ${msg}`);
-const send = (obj: Record<string, unknown>) => process.stdout.write(`${JSON.stringify(obj)}\n`);
-
-// A bot arrives as { key, file }: the core reads the workspace bot file itself.
-// `skills` are extra absolute skill paths (the workspace's .agents/skills folder).
-// The inline form (name, description, instructions) is what the faux test hook uses.
-type BotSpec = { key: string; file?: string; name?: string; description?: string; instructions?: string; model?: string; skills?: string[] };
-const keyToName = new Map<string, string>();
-const nameToKey = new Map<string, string>();
-// The bots of the last `bots` op that loaded, by key.
-const loadedBots = new Map<string, Bot>();
-const threadMembers = new Map<string, string[]>();
-
-function loadMcpServers(): Record<string, McpServerConfig> {
-  const mcpPath = agentsPath("mcp.json");
-  if (!mcpPath || !existsSync(mcpPath)) return {};
-  try {
-    const servers = (JSON.parse(readFileSync(mcpPath, "utf8")) as { mcpServers?: Record<string, McpServerConfig> }).mcpServers;
-    if (!servers) throw new Error("missing mcpServers");
-    return servers;
-  } catch (err) {
-    send({ ev: "error", message: `${mcpPath}: ${err instanceof Error ? err.message : String(err)}` });
-    return {};
-  }
-}
-let mcpServers = loadMcpServers();
-
 let defaultModel = "";
 let core: Core | undefined;
 let control: { close(): void } | undefined;
 let routines: Routine[] = [];
 let watchers: { close(): void }[] = [];
 
-const scheduler = store
-  ? new Scheduler({ store, fire: (routine) => requireCore().runRoutine(routine).finally(() => setImmediate(sendRoutines)) })
-  : undefined;
+type BotSpec = { key: string; file?: string; name?: string; description?: string; instructions?: string; model?: string; skills?: string[] };
+const loadedBots = new Map<string, Bot>();
+const nameToKey = new Map<string, string>();
+const threadMembers = new Map<string, string[]>();
+const keyToName = (key: string) => loadedBots.get(key)?.id ?? key;
+const botKey = (name: string) => nameToKey.get(name) ?? name;
 
-function routineList(): RoutineInfo[] {
-  return routines.map((r) => ({ id: r.id, description: r.description, enabled: store?.routineEnabled(r.id) === true }));
+const workspaceFor = (dir: string): Workspace => ({
+  dir,
+  memoryDir: memorySetting || join(dir, "memory"),
+  stateDir: stateRoot,
+  timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+});
+
+function loadMcpServers(): Record<string, McpServerConfig> {
+  const mcpPath = join(workspaceDir, ".agents", "mcp.json");
+  if (!workspaceDir || !existsSync(mcpPath)) return {};
+  try {
+    const servers = (JSON.parse(readFileSync(mcpPath, "utf8")) as { mcpServers?: Record<string, McpServerConfig> }).mcpServers;
+    if (!servers) throw new Error("missing mcpServers");
+    return servers;
+  } catch (err) {
+    send({ ev: "error", message: `${mcpPath}: ${errorText(err)}` });
+    return {};
+  }
 }
+let mcpServers = loadMcpServers();
+
+const scheduler = store && new Scheduler({ store, fire: (routine) => requireCore().runRoutine(routine).finally(() => setImmediate(sendRoutines)) });
+const routineList = () => routines.map((r) => ({ id: r.id, description: r.description, enabled: store?.routineEnabled(r.id) === true }));
 
 function sendRoutines(): void {
   if (!store) return;
@@ -111,19 +93,19 @@ function sendRoutines(): void {
   core?.announceRoutines(list);
 }
 
+function setRoutine(id: string, enabled: boolean): void {
+  store?.setRoutineEnabled(id, enabled);
+  scheduler?.setRoutines(routines);
+  sendRoutines();
+}
+
 function runRoutine(id: string): void {
   const routine = routines.find((r) => r.id === id);
   if (!routine) throw new Error(`Unknown routine "${id}".`);
   void requireCore().runRoutine(routine);
 }
 
-function routinesIn(dir: string): ReturnType<typeof loadRoutines> | undefined {
-  return dir && scheduler ? loadRoutines(join(dir, ".agents", "hato", "routines")) : undefined;
-}
-
-function reloadRoutines(): void {
-  useRoutines(routinesIn(workspaceDir));
-}
+const routinesIn = (dir: string) => (dir && scheduler ? loadRoutines(join(dir, ".agents", "hato", "routines")) : undefined);
 
 function useRoutines(loaded: ReturnType<typeof loadRoutines> | undefined): void {
   if (!loaded || !scheduler) return;
@@ -133,17 +115,12 @@ function useRoutines(loaded: ReturnType<typeof loadRoutines> | undefined): void 
   sendRoutines();
 }
 
-function threadPayload(id: string): Record<string, unknown> {
-  const thread = store?.thread(id);
-  return thread
-    ? { title: thread.title, threadKind: thread.kind, mode: thread.mode, members: thread.members.map(botKey), parent: thread.parentThreadId }
-    : {};
-}
+const runtime = await ModelRuntime.create({
+  modelsPath: argValue("--models") ?? join(authFolder, "models.json"),
+  authPath: argValue("--auth") ?? join(authFolder, "auth.json"),
+});
 
-const runtime = await ModelRuntime.create({ modelsPath: modelsFile, authPath: authFile });
-
-// Test hook: HATO_SERVER_FAUX=1 registers the offline faux provider, so the
-// protocol can be exercised end to end without a network or a real model.
+// HATO_SERVER_FAUX=1 registers the offline faux provider, so tests run the whole core without a network.
 if (process.env.HATO_SERVER_FAUX === "1") {
   const { fauxProvider, fauxAssistantMessage, fauxText } = await import("@earendil-works/pi-ai/providers/faux");
   const faux = fauxProvider({ provider: "faux", models: [{ id: "m", contextWindow: 10_000_000 }], tokensPerSecond: 1e9 });
@@ -156,50 +133,30 @@ if (process.env.HATO_SERVER_FAUX === "1") {
     Array.from({ length: 200 }, () => (ctx: { messages: CtxMessage[] }) => {
       const sysMsg = ctx.messages.find((m) => m.role === "system");
       const sys = textOf(sysMsg?.content) + " " + Object.values(sysMsg?.sections ?? {}).join(" ");
-      if (sys.includes("You are alpha")) return fauxAssistantMessage(fauxText("alpha here. @beta please take over."));
-      return fauxAssistantMessage(fauxText("beta done, five words."));
+      return fauxAssistantMessage(fauxText(sys.includes("You are alpha") ? "alpha here. @beta please take over." : "beta done, five words."));
     }),
   );
 }
 
-function botKey(name: string): string {
-  return nameToKey.get(name) ?? name;
-}
-
-// Same layout PiRPC uses: one-bot threads share <thread>, multi-member threads
-// split per bot, so existing chats keep their pi history.
+// One-bot threads share <thread>; multi-member threads split per bot key.
 function sessionDir(threadId: string, botId: string): string {
-  const key = nameToKey.get(botId) ?? botId;
   const members = threadMembers.get(threadId) ?? store?.thread(threadId)?.members ?? [];
-  return join(sessionsRoot, members.length > 1 ? `${threadId}-${key}` : threadId);
+  return join(sessionsRoot, members.length > 1 ? `${threadId}-${botKey(botId)}` : threadId);
 }
 
 function forward(e: CoreEvent): void {
-  switch (e.kind) {
-    case "run_start":
-      send({ ev: "run_start", thread: e.thread, run: e.run, bot: botKey(e.bot) });
-      break;
-    case "run_end":
-      send({ ev: "run_end", thread: e.thread, run: e.run, bot: botKey(e.bot), text: e.text ?? "", error: e.error, turns: e.turns, usage: e.usage });
-      break;
-    case "delta":
-      send({ ev: "delta", thread: e.thread, run: e.run, text: e.text });
-      break;
-    case "tool":
-      send({ ev: "tool", thread: e.thread, run: e.run, name: e.name, ms: e.ms ?? 0, isError: e.isError ?? false });
-      break;
-    case "idle":
-      send({ ev: "idle", thread: e.thread });
-      break;
-    case "message":
-      send({ ev: "message", thread: e.thread, author: botKey(e.author), text: e.text });
-      break;
-    case "thread":
-      send({ ev: "thread", thread: e.thread, ...threadPayload(e.thread) });
-      break;
-    case "ask":
-      send({ ev: "ask", thread: e.thread, run: e.run, bot: botKey(e.bot), id: e.id, tool: e.tool, input: e.input, toolKind: e.toolKind });
-      break;
+  const head = { ev: e.kind, thread: e.thread };
+  if (e.kind === "run_start") send({ ...head, run: e.run, bot: botKey(e.bot) });
+  else if (e.kind === "run_end") send({ ...head, run: e.run, bot: botKey(e.bot), text: e.text ?? "", error: e.error, turns: e.turns, usage: e.usage });
+  else if (e.kind === "delta") send({ ...head, run: e.run, text: e.text });
+  else if (e.kind === "tool") send({ ...head, run: e.run, name: e.name, ms: e.ms ?? 0, isError: e.isError ?? false });
+  else if (e.kind === "idle") send(head);
+  else if (e.kind === "message") send({ ...head, author: botKey(e.author), text: e.text });
+  else if (e.kind === "ask") send({ ...head, run: e.run, bot: botKey(e.bot), id: e.id, tool: e.tool, input: e.input, toolKind: e.toolKind });
+  else if (e.kind === "thread") {
+    const thread = store?.thread(e.thread);
+    const payload = thread && { title: thread.title, threadKind: thread.kind, mode: thread.mode, members: thread.members.map(botKey), parent: thread.parentThreadId };
+    send({ ...head, ...payload });
   }
 }
 
@@ -208,25 +165,33 @@ function requireCore(): Core {
   return core;
 }
 
-function asBots(): Bot[] {
-  return [...loadedBots.values()];
-}
-
 function toBot(spec: BotSpec): Bot {
   if (!spec.file) {
-    return {
-      id: spec.name ?? spec.key,
-      description: spec.description ?? "",
-      instructions: spec.instructions ?? "",
-      model: spec.model,
-      skills: spec.skills,
-      mcp: {},
-    };
+    return { id: spec.name ?? spec.key, description: spec.description ?? "", instructions: spec.instructions ?? "", model: spec.model, skills: spec.skills, mcp: {} };
   }
   const bot = loadBot(spec.file);
   if (bot.skillNames && workspaceDir) bot.skills = bot.skillNames.map((name) => join(workspaceDir, ".agents", "skills", name));
   else if (spec.skills?.length) bot.skills = spec.skills;
   return bot;
+}
+
+function setBots(specs: BotSpec[]): void {
+  const previous = new Map(loadedBots);
+  loadedBots.clear();
+  nameToKey.clear();
+  for (const spec of specs) {
+    let bot = previous.get(spec.key);
+    try {
+      bot = toBot(spec);
+    } catch (err) {
+      send({ ev: "error", message: errorText(err) });
+    }
+    if (!bot) continue;
+    loadedBots.set(spec.key, bot);
+    nameToKey.set(bot.id, spec.key);
+  }
+  log(`bots loaded (${loadedBots.size}): ${[...loadedBots.values()].map((b) => b.id).sort().join(", ")}`);
+  core?.setBots([...loadedBots.values()]);
 }
 
 function findModel(id: string) {
@@ -235,13 +200,8 @@ function findModel(id: string) {
 }
 
 function settingsInfo(): SettingsInfo {
-  return {
-    workspace: workspaceDir,
-    model: defaultModel,
-    memory: memorySetting,
-    stateDir: stateRoot,
-    models: runtime.getModels().map((m) => ({ id: `${m.provider}/${m.id}`, name: m.name })),
-  };
+  const models = runtime.getModels().map((m) => ({ id: `${m.provider}/${m.id}`, name: m.name }));
+  return { workspace: workspaceDir, model: defaultModel, memory: memorySetting, stateDir: stateRoot, models };
 }
 
 function botSpecs(dir: string): BotSpec[] {
@@ -252,10 +212,6 @@ function botSpecs(dir: string): BotSpec[] {
   return readdirSync(botsDir)
     .filter((name) => name.endsWith(".md"))
     .map((name) => ({ key: name.slice(0, -3), file: join(botsDir, name), skills }));
-}
-
-function loadBots(): void {
-  handle({ op: "bots", bots: botSpecs(workspaceDir) });
 }
 
 function watchFolder(dir: string, reload: () => void): void {
@@ -282,40 +238,19 @@ function watchFolders(): void {
   for (const watcher of watchers) watcher.close();
   watchers = [];
   if (!workspaceDir) return;
-  if (scheduler) watchFolder(join(workspaceDir, ".agents", "hato", "routines"), reloadRoutines);
-  if (!stdio) watchFolder(join(workspaceDir, ".agents", "bots"), loadBots);
+  if (scheduler) watchFolder(join(workspaceDir, ".agents", "hato", "routines"), () => useRoutines(routinesIn(workspaceDir)));
+  if (!stdio) watchFolder(join(workspaceDir, ".agents", "bots"), () => setBots(botSpecs(workspaceDir)));
 }
 
 function startCore(): void {
-  const model = findModel(defaultModel);
-  const workspace = stateDir && workspaceDir ? workspaceFor(workspaceDir) : undefined;
-  core = new Core({ runtime, model, bots: asBots(), runDir: runsRoot, sessionDir, onEvent: forward, store, workspace, mcpServers });
-  if (!store || !stateDir) return;
-  control = serveControl(
-    core.controlHost({
-      routines: routineList,
-      setRoutine: (id, enabled) => {
-        store.setRoutineEnabled(id, enabled);
-        scheduler?.setRoutines(routines);
-        sendRoutines();
-      },
-      runRoutine,
-      settings: settingsInfo,
-      setSetting: (key, value) => applySetting(store, key, value),
-    }),
-    join(stateDir, "control.sock"),
-    (err) => fail(`Hato's core could not open its socket at ${join(stateDir, "control.sock")}: ${err.message}`),
-  );
-  reloadRoutines();
+  const workspace = store && workspaceDir ? workspaceFor(workspaceDir) : undefined;
+  core = new Core({ runtime, model: findModel(defaultModel), bots: [...loadedBots.values()], runDir: runsRoot, sessionDir, onEvent: forward, store, workspace, mcpServers });
+  if (!store) return;
+  const host = core.controlHost({ routines: routineList, setRoutine, runRoutine, settings: settingsInfo, setSetting: (key, value) => applySetting(store, key, value) });
+  control = serveControl(host, socketPath, (err) => fail(`Hato's core could not open its socket at ${socketPath}: ${err.message}`));
+  useRoutines(routinesIn(workspaceDir));
   scheduler?.start();
   watchFolders();
-}
-
-function folderSetting(value: string, allowEmpty: boolean): string {
-  const folder = expandTilde(value, homedir());
-  if (allowEmpty && folder === "") return "";
-  if (!existsSync(folder) || !statSync(folder).isDirectory()) throw new Error(`The folder "${value}" does not exist.`);
-  return folder;
 }
 
 function applySetting(db: Store, key: SettingKey, value: string): SettingsInfo {
@@ -327,7 +262,8 @@ function applySetting(db: Store, key: SettingKey, value: string): SettingsInfo {
     c.setModel(model);
     db.setSetting(key, value);
   } else {
-    const folder = folderSetting(value, key === "memory");
+    const folder = expandTilde(value, homedir());
+    if ((key === "workspace" || folder !== "") && !(existsSync(folder) && statSync(folder).isDirectory())) throw new Error(`The folder "${value}" does not exist.`);
     const dir = key === "workspace" ? folder : workspaceDir;
     const bots = stdio ? undefined : botSpecs(dir);
     const found = routinesIn(dir);
@@ -335,7 +271,7 @@ function applySetting(db: Store, key: SettingKey, value: string): SettingsInfo {
     else memorySetting = folder;
     mcpServers = loadMcpServers();
     c.setWorkspace(workspaceFor(workspaceDir), mcpServers);
-    if (bots) handle({ op: "bots", bots });
+    if (bots) setBots(bots);
     useRoutines(found);
     watchFolders();
     db.setSetting(key, folder);
@@ -345,82 +281,44 @@ function applySetting(db: Store, key: SettingKey, value: string): SettingsInfo {
 }
 
 function handle(op: Record<string, unknown>): void {
+  const thread = String(op.thread);
   switch (op.op) {
     case "config": {
       const id = String(op.defaultModel ?? "");
       if (!findModel(id)) throw new Error(`unknown default model "${id}"`);
       defaultModel = id;
-      if (!core) {
-        startCore();
-      } else {
-        // The default model is fixed at core construction; a second config recreates
-        // the core only when the model actually changed. Sessions persist on disk.
-        log("config received again; keeping the existing core");
-      }
+      if (core) log("config received again; keeping the existing core");
+      else startCore();
       break;
     }
-    case "bots": {
-      const previous = new Map(loadedBots);
-      keyToName.clear();
-      nameToKey.clear();
-      loadedBots.clear();
-      for (const raw of (op.bots as BotSpec[]) ?? []) {
-        // One bad file drops that bot only; the others still load.
-        let bot = previous.get(raw.key);
-        try {
-          bot = toBot(raw);
-        } catch (err) {
-          send({ ev: "error", message: err instanceof Error ? err.message : String(err) });
-        }
-        if (!bot) continue;
-        loadedBots.set(raw.key, bot);
-        keyToName.set(raw.key, bot.id);
-        nameToKey.set(bot.id, raw.key);
-      }
-      log(`bots loaded (${loadedBots.size}): ${[...loadedBots.values()].map((b) => b.id).sort().join(", ")}`);
-      core?.setBots(asBots());
+    case "bots":
+      setBots((op.bots as BotSpec[]) ?? []);
       break;
-    }
     case "thread": {
-      const thread = String(op.thread);
-      const members = ((op.members as string[]) ?? []).map((key) => keyToName.get(key) ?? key);
-      threadMembers.set(thread, (op.members as string[]) ?? []);
-      if (store) {
-        if (store.thread(thread)) store.setMembers(thread, members);
-        else store.createThread({ id: thread, kind: members.length > 1 ? "group" : "direct", title: String(op.title ?? "Chat"), members });
-      }
-      // Workspace skills arrive per bot key as absolute paths; the core keys
-      // its bots by name.
-      const skills: Record<string, string[]> = {};
-      for (const [key, paths] of Object.entries((op.skills as Record<string, string[]>) ?? {})) {
-        skills[keyToName.get(key) ?? key] = paths;
-      }
-      requireCore().configureThread(thread, {
-        members, cwd: op.cwd ? String(op.cwd) : undefined, skills,
-      });
+      const keys = (op.members as string[]) ?? [];
+      const members = keys.map(keyToName);
+      threadMembers.set(thread, keys);
+      if (store?.thread(thread)) store.setMembers(thread, members);
+      else store?.createThread({ id: thread, kind: members.length > 1 ? "group" : "direct", title: String(op.title ?? "Chat"), members });
+      requireCore().configureThread(thread, { members, cwd: op.cwd ? String(op.cwd) : undefined });
       break;
     }
     case "post": {
-      const c = requireCore();
-      const thread = String(op.thread);
-      const author = op.author ? (keyToName.get(String(op.author)) ?? String(op.author)) : "user";
-      const wake = ((op.wake as string[]) ?? []).map((key) => keyToName.get(key) ?? key);
-      c.post(thread, author, String(op.text ?? ""), wake.length > 0 ? { wake } : {});
+      const wake = ((op.wake as string[]) ?? []).map(keyToName);
+      requireCore().post(thread, op.author ? keyToName(String(op.author)) : "user", String(op.text ?? ""), wake.length > 0 ? { wake } : {});
       break;
     }
     case "stop":
-      requireCore().stop(String(op.thread));
+      requireCore().stop(thread);
       break;
     case "mode":
-      store?.setMode(String(op.thread), op.mode as Mode);
+      store?.setMode(thread, op.mode as Mode);
       break;
     case "answer":
       requireCore().answer(String(op.id), { decision: op.decision as AskAnswer["decision"], note: op.note ? String(op.note) : undefined });
       break;
     case "routine":
-      store?.setRoutineEnabled(String(op.id), op.enabled === true);
-      scheduler?.setRoutines(routines);
-      sendRoutines();
+      setRoutine(String(op.id), op.enabled === true);
       break;
     case "routine_run":
       runRoutine(String(op.id));
@@ -429,9 +327,9 @@ function handle(op: Record<string, unknown>): void {
       scheduler?.wake();
       break;
     case "drop":
-      requireCore().drop(String(op.thread));
-      threadMembers.delete(String(op.thread));
-      store?.deleteThread(String(op.thread));
+      requireCore().drop(thread);
+      threadMembers.delete(thread);
+      store?.deleteThread(thread);
       break;
     case "shutdown":
       shutdown();
@@ -448,7 +346,7 @@ rl.on("line", (line) => {
   try {
     handle(JSON.parse(trimmed) as Record<string, unknown>);
   } catch (err) {
-    send({ ev: "error", message: err instanceof Error ? err.message : String(err) });
+    send({ ev: "error", message: errorText(err) });
   }
 });
 function shutdown(): never {
@@ -473,17 +371,13 @@ if (stdio) {
   } else if (!existsSync(workspaceDir)) {
     send({ ev: "error", message: `The workspace folder "${workspaceDir}" does not exist.` });
   }
-  loadBots();
+  setBots(botSpecs(workspaceDir));
   startCore();
   process.on("SIGTERM", shutdown);
   process.on("SIGINT", shutdown);
 }
-process.on("uncaughtException", (err) => {
-  log(`uncaught: ${err.message}`);
-});
-process.on("unhandledRejection", (err) => {
-  log(`unhandled rejection: ${err instanceof Error ? err.message : String(err)}`);
-});
+process.on("uncaughtException", (err) => log(`uncaught: ${err.message}`));
+process.on("unhandledRejection", (err) => log(`unhandled rejection: ${errorText(err)}`));
 
 send({ ev: "ready" });
 log(`server up, sessions in ${sessionsRoot}`);

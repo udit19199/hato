@@ -11,7 +11,6 @@ import {
   type AgentSession,
   type ModelRuntime,
   type McpServerConfig,
-  type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type { Model } from "@earendil-works/pi-ai/compat";
 import type { Bot } from "./bots.ts";
@@ -23,33 +22,11 @@ import { createMemoryWriter } from "./memory-writes.ts";
 import { capMode, decide, expandTilde, neverAllowed, refusedSummary, toolKind } from "./permissions.ts";
 import type { Routine } from "./routines.ts";
 
-export type ThreadMessage = {
-  seq: number;
-  author: string; // "user" or a bot id
-  text: string;
-  at: number;
-};
-
-export type ToolCallMetrics = {
-  name: string;
-  args: unknown;
-  at: number;
-  ms?: number;
-  isError?: boolean;
-  // First 500 chars of the error result text, when the call failed.
-  error?: string;
-};
-
-export type TurnUsage = {
-  input: number;
-  output: number;
-  cacheRead: number;
-  cacheWrite: number;
-  ms: number;
-};
+type ThreadMessage = { seq: number; author: string; text: string; at: number };
+type ToolCall = { name: string; args: unknown; ms?: number; isError?: boolean; error?: string };
+type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number };
 
 export type RunMetrics = {
-  // Position in core.runs; events key runs by it.
   index: number;
   bot: string;
   threadId: string;
@@ -57,32 +34,30 @@ export type RunMetrics = {
   endMs?: number;
   modelMs: number;
   turns: number;
-  usage: { input: number; output: number; cacheRead: number; cacheWrite: number };
-  turnUsage: TurnUsage[];
-  tools: ToolCallMetrics[];
+  usage: Usage;
+  turnUsage: (Usage & { ms: number })[];
+  tools: ToolCall[];
   prompt: string;
   finalText?: string;
   error?: string;
-  // Bytes of tool declarations (JSON of name+description+parameters) sent with
-  // the session's first request. Set on the first run of the session.
   declBytes?: number;
   declTools?: string[];
 };
 
 export const HOP_LIMIT = 8;
-export const SEND_DEPTH_LIMIT = 4;
 export const CHAIN_RUN_LIMIT = 12;
 export const RUN_TOOL_LIMIT = 40;
-export const RUN_TIME_LIMIT_MS = 15 * 60_000;
-export const CONCURRENT_RUNS = 8;
-export const LIVE_SESSIONS = 24;
-export const SESSION_IDLE_MS = 10 * 60_000;
+const SEND_DEPTH_LIMIT = 4;
+const RUN_TIME_LIMIT_MS = 15 * 60_000;
+const CONCURRENT_RUNS = 8;
+const LIVE_SESSIONS = 24;
+const SESSION_IDLE_MS = 10 * 60_000;
 const AGENTS_FILE_CAP = 4096;
+const NO_MODEL = "Pick a model in Settings first.";
+const FILE_TOOLS = ["read", "write", "edit", "ls", "grep", "find"];
+const BUILT_INS = ["read", "bash", "edit", "write", "ls", "grep", "find", "powershell"];
 
 export type Workspace = { dir: string; memoryDir: string; stateDir: string; timeZone: string };
-export type { AskAnswer } from "./domain.ts";
-
-const NO_MODEL = "Pick a model in Settings first.";
 
 const NO_EXTRAS: RoutineHost & SettingsHost = {
   routines: () => [],
@@ -94,8 +69,6 @@ const NO_EXTRAS: RoutineHost & SettingsHost = {
   },
 };
 
-const FILE_TOOLS = ["read", "write", "edit", "ls", "grep", "find"];
-
 type BotThreadState = {
   seenSeq: number;
   phase: "idle" | "scheduled" | "running";
@@ -103,12 +76,9 @@ type BotThreadState = {
   session?: AgentSession;
   sessionPromise?: Promise<AgentSession>;
   currentRun?: RunMetrics;
-  toolOrder: Map<string, ToolCallMetrics>;
+  toolOrder: Map<string, ToolCall>;
   declBytes?: number;
-  declSnapshot?: { name?: string; description?: string }[];
-  // Repeat-failure guard, reset per run: exact (name, args) failures seen in this
-  // run with their counts, per-turn call/failure tallies for the consecutive-bad-
-  // turn count, and whether the guard aborted.
+  declTools?: string[];
   failedSigs: Map<string, { error: string; count: number }>;
   turnCalls: number;
   turnFailures: number;
@@ -133,14 +103,8 @@ type ThreadState = {
   chain: { runs: number };
   waiters: (() => void)[];
   bots: Map<string, BotThreadState>;
-  // Set by configureThread: the bots of this conversation and the folder sessions
-  // run in. Unset keeps the bench behaviour (every bot is reachable).
   members?: string[];
   cwd?: string;
-  // Extra skill paths per bot, resolved against the thread's folder by the
-  // caller (workspace skills in the app). Merged with the bot's own skills
-  // when a session starts.
-  skills?: Record<string, string[]>;
 };
 
 export type CoreEvent =
@@ -151,16 +115,7 @@ export type CoreEvent =
   | { kind: "routines"; thread: ""; routines: RoutineInfo[] }
   | { kind: "settings"; thread: ""; settings: SettingsInfo }
   | { kind: "run_start"; thread: string; bot: string; run: number }
-  | {
-      kind: "run_end";
-      thread: string;
-      bot: string;
-      run: number;
-      text?: string;
-      error?: string;
-      turns: number;
-      usage: { input: number; output: number; cacheRead: number; cacheWrite: number };
-    }
+  | { kind: "run_end"; thread: string; bot: string; run: number; text?: string; error?: string; turns: number; usage: Usage }
   | { kind: "idle"; thread: string }
   | { kind: "thread"; thread: string }
   | { kind: "ask"; thread: string; bot: string; run: number; id: string; tool: string; input: unknown; toolKind: ToolKind };
@@ -173,14 +128,15 @@ export type CoreOptions = {
   mcpServers?: Record<string, McpServerConfig>;
   mcpExposure?: "direct" | "codemode" | "hybrid";
   onEvent?: (e: CoreEvent) => void;
-  // When given, bot sessions are file-backed in this directory and resumed across
-  // restarts. Benches omit it and stay in memory.
   sessionDir?: (threadId: string, botId: string) => string;
   store?: Store;
   workspace?: Workspace;
 };
 
 type PendingReturn = { target: string; from: { threadId: string; botId: string }; afterSeq: number; firstRun: number; wake: boolean };
+
+const readOnly = (session: AgentSession | undefined, name: string) =>
+  (session?.getToolDefinition(name) as { annotations?: { readOnlyHint?: boolean } } | undefined)?.annotations?.readOnlyHint;
 
 export class Core {
   readonly runtime: ModelRuntime;
@@ -201,7 +157,6 @@ export class Core {
   private readonly slotWaiters: (() => void)[] = [];
   private askCount = 0;
   private draftCount = 0;
-  private readonly draftsPath: string;
   private readonly opts: CoreOptions;
 
   constructor(opts: CoreOptions) {
@@ -212,7 +167,6 @@ export class Core {
     this.runDir = opts.runDir;
     this.mcpServers = opts.mcpServers ?? {};
     this.mcpExposure = opts.mcpExposure ?? "hybrid";
-    this.draftsPath = join(opts.runDir, "drafts.jsonl");
     mkdirSync(opts.runDir, { recursive: true });
     if (opts.workspace) this.memoryWriter = createMemoryWriter(opts.workspace.memoryDir);
     if (opts.sessionDir) this.sweeper = setInterval(() => this.sweepSessions(), 60_000).unref();
@@ -281,6 +235,10 @@ export class Core {
     this.emit({ kind: "settings", thread: "", settings });
   }
 
+  announceRoutines(routines: RoutineInfo[]): void {
+    this.emit({ kind: "routines", thread: "", routines });
+  }
+
   controlHost(extras: RoutineHost & SettingsHost = NO_EXTRAS): ControlHost {
     const store = this.opts.store;
     if (!store) throw new Error("the core has no store");
@@ -309,10 +267,6 @@ export class Core {
         return () => this.listeners.delete(listener);
       },
     };
-  }
-
-  announceRoutines(routines: RoutineInfo[]): void {
-    this.emit({ kind: "routines", thread: "", routines });
   }
 
   private botInfo(): BotInfo[] {
@@ -378,10 +332,7 @@ export class Core {
       const replies = t.messages.filter((m) => m.seq > pending.afterSeq && m.author !== "user" && m.author !== "system" && m.author !== pending.from.botId);
       const failed = this.runs.slice(pending.firstRun).filter((r) => r.threadId === t.id && r.error);
       const title = this.opts.store?.thread(t.id)?.title ?? t.id;
-      const body = [
-        ...replies.map((m) => `${m.author}: ${m.text}`),
-        ...failed.map((r) => `${r.bot} failed: ${r.error}`),
-      ].join("\n");
+      const body = [...replies.map((m) => `${m.author}: ${m.text}`), ...failed.map((r) => `${r.bot} failed: ${r.error}`)].join("\n");
       this.thread(pending.from.threadId).depth = t.depth;
       this.post(pending.from.threadId, replies.at(-1)?.author ?? "system", `Answer from "${title}":\n${body || "No answer."}`, {
         wake: pending.wake ? [pending.from.botId] : [],
@@ -412,7 +363,7 @@ export class Core {
   }
 
   async runRoutine(routine: Routine): Promise<"ran" | "failed"> {
-    const store = this.controlHost().store;
+    const store = this.opts.store!;
     if (!this.bots.has(routine.lead)) return "failed";
     const members = [routine.lead, ...routine.bots.filter((id) => id !== routine.lead)];
     const existing = store.listThreads().find((x) => x.routineId === routine.id);
@@ -449,18 +400,12 @@ export class Core {
     return t;
   }
 
-  // Declare a conversation's members and working folder. Mentions only wake members,
-  // and sessions run in cwd. A thread never configured keeps every bot reachable.
-  configureThread(id: string, config: { members: string[]; cwd?: string; skills?: Record<string, string[]> }): void {
+  configureThread(id: string, config: { members: string[]; cwd?: string }): void {
     const t = this.thread(id);
     t.members = config.members;
     t.cwd = config.cwd;
-    t.skills = config.skills;
   }
 
-  // Replace the bot list at runtime. Sessions of bots whose definition changed or
-  // was removed are disposed; the next message starts one with the new definition.
-  // Persisted history is untouched: resuming reads the session directory again.
   setBots(bots: Bot[]): void {
     const next = new Map(bots.map((b) => [b.id, b]));
     const signature = (b: Bot) => JSON.stringify([b.description, b.tools ?? null, b.mcp, b.instructions, b.model ?? null, b.skills ?? null, b.maxMode ?? null]);
@@ -474,23 +419,16 @@ export class Core {
     this.emit({ kind: "bots", thread: "", bots: this.botInfo() });
   }
 
-  // Abort the thread's running bots; queued work ends when the current run does.
   stop(threadId: string): void {
-    const t = this.threads.get(threadId);
-    for (const st of t?.bots.values() ?? []) {
-      st.session?.abort().catch(() => {});
-    }
+    for (const st of this.threads.get(threadId)?.bots.values() ?? []) st.session?.abort().catch(() => {});
     this.denyAsks(threadId, "The run was stopped.");
   }
 
-  // Dispose the thread's sessions and forget its state entirely.
   drop(threadId: string): void {
     const t = this.threads.get(threadId);
     if (!t) return;
     this.stop(threadId);
-    for (const st of t.bots.values()) {
-      st.session?.dispose();
-    }
+    for (const st of t.bots.values()) st.session?.dispose();
     this.threads.delete(threadId);
     for (let i = this.returns.length - 1; i >= 0; i--) {
       if (this.returns[i]!.target === threadId) this.returns.splice(i, 1);
@@ -498,13 +436,7 @@ export class Core {
     this.denyAsks(threadId, "The chat was deleted.");
   }
 
-  // Append a message and wake the bots it addresses. Returns the message seq.
-  post(
-    threadId: string,
-    author: string,
-    text: string,
-    opts: { noMentions?: boolean; wake?: string[]; kind?: MessageKind } = {},
-  ): number {
+  post(threadId: string, author: string, text: string, opts: { noMentions?: boolean; wake?: string[]; kind?: MessageKind } = {}): number {
     const t = this.thread(threadId);
     const msg: ThreadMessage = { seq: ++t.lastSeq, author, text, at: Date.now() };
     t.messages.push(msg);
@@ -521,29 +453,17 @@ export class Core {
         store.createThread({ id: threadId, kind: members.length > 1 ? "group" : "direct", title: text.slice(0, 60), members });
       }
       const stored: Author = author === "user" || author === "system" ? { kind: author } : { kind: "bot", botId: author };
-      message = store.addMessage({ threadId, author: stored, text, kind: opts.kind });
-      this.lastStored = message;
+      message = this.lastStored = store.addMessage({ threadId, author: stored, text, kind: opts.kind });
     }
     this.emit({ kind: "message", thread: threadId, author, text, message });
-    let targets: string[];
-    if (opts.wake) {
-      targets = opts.wake;
-    } else if (opts.noMentions) {
-      targets = [];
-    } else {
-      // Same word rule as the app's mentionRange: no letter, number or underscore
-      // directly before the @ or after the name, so names with spaces or dots work.
+    let targets = opts.wake ?? [];
+    if (!opts.wake && !opts.noMentions) {
       targets = this.mentioned(t.members ?? [...this.bots.keys()], author, text);
       const lead = t.members?.[0];
       if (author === "user" && lead && this.mentioned([...this.bots.keys()], author, text).length === 0) targets = [lead];
-      // Mentions in a bot's own messages are hand-offs and count against the hop
-      // limit; over it, nobody is woken. User mentions are free.
       if (author !== "user" && targets.length > 0) {
-        if (t.hops >= HOP_LIMIT) {
-          targets = [];
-        } else {
-          t.hops += targets.length;
-        }
+        if (t.hops >= HOP_LIMIT) targets = [];
+        else t.hops += targets.length;
       }
     }
     for (const id of targets) this.wake(t, id);
@@ -562,23 +482,29 @@ export class Core {
   private wake(t: ThreadState, botId: string): void {
     if (!this.bots.has(botId) || t.chain.runs >= CHAIN_RUN_LIMIT) return;
     const st = this.botState(t, botId);
-    // A wake during a run asks for exactly one more run when the current one
-    // ends; its prompt is every thread message the bot has not seen yet, so
-    // hand-offs that arrive during a run batch into a single follow-up run.
     if (st.phase === "running") {
       if (!st.pendingWake) t.chain.runs++;
       st.pendingWake = true;
       return;
     }
-    if (st.phase === "scheduled") return; // the imminent run picks up everything posted so far
+    if (st.phase === "scheduled") return;
     t.chain.runs++;
     st.phase = "scheduled";
     t.busy++;
-    // Defer to a macrotask so hand-offs posted back to back in one model turn
-    // (their tool executions chain through microtasks only) batch into one prompt.
-    setImmediate(() => {
-      void this.runLoop(t, st, botId);
-    });
+    // A macrotask, so hand-offs posted back to back in one model turn batch into one prompt.
+    setImmediate(() => void this.runLoop(t, st, botId));
+  }
+
+  private startRun(t: ThreadState, botId: string, prompt: string): RunMetrics {
+    const run: RunMetrics = { index: this.runs.length, bot: botId, threadId: t.id, startMs: Date.now(), modelMs: 0, turns: 0, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, turnUsage: [], tools: [], prompt };
+    this.runs.push(run);
+    this.emit({ kind: "run_start", thread: t.id, bot: botId, run: run.index });
+    return run;
+  }
+
+  private endRun(run: RunMetrics): void {
+    run.endMs = Date.now();
+    this.emit({ kind: "run_end", thread: run.threadId, bot: run.bot, run: run.index, text: run.finalText, error: run.error, turns: run.turns, usage: run.usage });
   }
 
   private async runLoop(t: ThreadState, st: BotThreadState, botId: string): Promise<void> {
@@ -590,10 +516,9 @@ export class Core {
         if (unseen.length === 0) break;
         st.pendingWake = false;
         st.seenSeq = t.lastSeq;
-        const prompt = unseen.map((m) => `${m.author}: ${m.text}`).join("\n");
         await this.slot();
         try {
-          await this.runOnce(t, st, botId, session, prompt);
+          await this.runOnce(t, st, botId, session, unseen.map((m) => `${m.author}: ${m.text}`).join("\n"));
         } finally {
           this.release();
         }
@@ -601,32 +526,12 @@ export class Core {
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      const run = st.currentRun;
-      if (run) {
-        run.error = message;
+      if (st.currentRun) {
+        st.currentRun.error = message;
       } else {
-        // Session creation itself failed (unknown bot model, MCP server down):
-        // no run exists yet, so record one with the error for the app to show.
-        const failed: RunMetrics = {
-          index: this.runs.length,
-          bot: botId,
-          threadId: t.id,
-          startMs: Date.now(),
-          endMs: Date.now(),
-          modelMs: 0,
-          turns: 0,
-          usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-          turnUsage: [],
-          tools: [],
-          prompt: "",
-          error: message,
-        };
-        this.runs.push(failed);
-        this.emit({ kind: "run_start", thread: t.id, bot: botId, run: failed.index });
-        this.emit({
-          kind: "run_end", thread: t.id, bot: botId, run: failed.index,
-          error: message, turns: 0, usage: failed.usage,
-        });
+        const failed = this.startRun(t, botId, "");
+        failed.error = message;
+        this.endRun(failed);
       }
     } finally {
       st.currentRun = undefined;
@@ -639,42 +544,14 @@ export class Core {
       if (t.busy === 0) {
         this.settleReturns(t);
         this.emit({ kind: "idle", thread: t.id });
-        const waiters = t.waiters.splice(0);
-        for (const resolve of waiters) resolve();
+        for (const resolve of t.waiters.splice(0)) resolve();
       }
     }
   }
 
-  private async runOnce(
-    t: ThreadState,
-    st: BotThreadState,
-    botId: string,
-    session: AgentSession,
-    prompt: string,
-  ): Promise<void> {
-    const run: RunMetrics = {
-      index: this.runs.length,
-      bot: botId,
-      threadId: t.id,
-      startMs: Date.now(),
-      modelMs: 0,
-      turns: 0,
-      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      turnUsage: [],
-      tools: [],
-      prompt,
-    };
-    this.runs.push(run);
-    this.emit({ kind: "run_start", thread: t.id, bot: botId, run: run.index });
-    st.currentRun = run;
-    st.toolOrder = new Map();
-    st.failedSigs = new Map();
-    st.turnCalls = 0;
-    st.turnFailures = 0;
-    st.badTurns = 0;
-    st.guardAbort = false;
-    st.refused = [];
-    st.stopReason = undefined;
+  private async runOnce(t: ThreadState, st: BotThreadState, botId: string, session: AgentSession, prompt: string): Promise<void> {
+    const run = this.startRun(t, botId, prompt);
+    Object.assign(st, { currentRun: run, toolOrder: new Map(), failedSigs: new Map(), turnCalls: 0, turnFailures: 0, badTurns: 0, guardAbort: false, refused: [], stopReason: undefined });
     const timer = setTimeout(() => this.halt(t, st, botId, "Stopped after 15 minutes"), RUN_TIME_LIMIT_MS);
     try {
       await session.prompt(prompt);
@@ -683,22 +560,13 @@ export class Core {
     }
     clearTimeout(timer);
     st.lastUsed = Date.now();
-    run.endMs = Date.now();
     run.declBytes = st.declBytes;
-    run.declTools = st.declSnapshot?.map((t) => t.name ?? "?");
+    run.declTools = st.declTools;
     const last = session.messages.findLast((m) => m.role === "assistant");
-    if (last && last.role === "assistant") {
+    if (last?.role === "assistant") {
       if (last.stopReason === "error") run.error = last.errorMessage ?? "model error";
-      const text = [
-        last.content
-          .filter((c): c is { type: "text"; text: string } => c.type === "text")
-          .map((c) => c.text)
-          .join("\n")
-          .trim(),
-        refusedSummary(st.refused),
-      ]
-        .filter((part) => part !== "")
-        .join("\n\n");
+      const said = last.content.flatMap((c) => (c.type === "text" ? [c.text] : [])).join("\n").trim();
+      const text = [said, refusedSummary(st.refused)].filter((part) => part !== "").join("\n\n");
       if (text && !run.error && this.threads.get(t.id) === t) {
         run.finalText = text;
         this.post(t.id, botId, text);
@@ -706,69 +574,45 @@ export class Core {
     }
     if (st.guardAbort) run.error = "stopped after 3 turns of only failed tool calls";
     if (st.stopReason) run.error = st.stopReason;
-    this.emit({
-      kind: "run_end",
-      thread: t.id,
-      bot: botId,
-      run: run.index,
-      text: run.finalText,
-      error: run.error,
-      turns: run.turns,
-      usage: run.usage,
-    });
+    this.endRun(run);
   }
 
   private async getSession(t: ThreadState, st: BotThreadState, botId: string): Promise<AgentSession> {
     if (st.session) return st.session;
-    st.sessionPromise ??= this.createSession(t, botId);
-    const session = await st.sessionPromise;
-    st.session = session;
-    return session;
+    st.sessionPromise ??= this.createSession(t, st, botId);
+    st.session = await st.sessionPromise;
+    return st.session;
   }
 
-  private async createSession(t: ThreadState, botId: string): Promise<AgentSession> {
+  private async createSession(t: ThreadState, st: BotThreadState, botId: string): Promise<AgentSession> {
     const bot = this.bots.get(botId);
     if (!bot) throw new Error(`unknown bot: ${botId}`);
-    const st = this.botState(t, botId);
     let model = this.model;
     if (bot.model) {
       const [provider, ...rest] = bot.model.split("/");
-      const resolved = provider && rest.length ? this.runtime.getModel(provider, rest.join("/")) : undefined;
-      if (!resolved) throw new Error(`bot ${botId}: unknown model "${bot.model}"`);
-      model = resolved;
+      model = provider && rest.length ? this.runtime.getModel(provider, rest.join("/")) : undefined;
+      if (!model) throw new Error(`bot ${botId}: unknown model "${bot.model}"`);
     }
     if (!model) throw new Error(NO_MODEL);
     const cwd = t.cwd ?? this.runDir;
     const ws = this.opts.workspace;
-    const episode = this.opts.store?.thread(t.id) ? this.opts.store.openEpisode(t.id) : undefined;
+    const store = this.opts.store;
+    const episode = store?.thread(t.id) ? store.openEpisode(t.id) : undefined;
     const agentDir = join(this.runDir, "agent");
     mkdirSync(agentDir, { recursive: true });
 
-    const sessionHolder: { session?: AgentSession } = {};
+    let created: AgentSession | undefined;
     const ext = (pi: { on: (event: string, handler: (e: unknown) => void) => void }) => {
-      // Writes in order, reads in parallel: an MCP tool the server does not mark
-      // read-only (annotations.readOnlyHint !== true) executes one at a time, so
-      // concurrent writes cannot race. Runs at turn_start because MCP tools register
-      // only once before_agent_start has connected the servers, and must be in place
-      // before the first batch decision (one sequential call makes the whole batch
-      // run in order). pi-mcp copies the annotations onto the registered definition
-      // but never sets executionMode, and the agent-state wrappers are the same
-      // object references the execution loop inspects, so mutating them sticks.
+      // pi-mcp never sets executionMode, so MCP tools not marked read-only are made sequential here:
+      // writes run in order, reads in parallel. turn_start is the first point their definitions exist.
       pi.on("turn_start", () => {
-        const session = sessionHolder.session;
-        if (!session) return;
-        for (const tool of session.agent.state.tools) {
-          const t = tool as { name: string; executionMode?: "sequential" | "parallel" };
-          if (!t.name.startsWith("mcp__") || t.executionMode !== undefined) continue;
-          const annotations = (session.getToolDefinition(t.name) as { annotations?: { readOnlyHint?: boolean } } | undefined)?.annotations;
-          if (annotations?.readOnlyHint !== true) t.executionMode = "sequential";
+        for (const tool of created?.agent.state.tools ?? []) {
+          const def = tool as { name: string; executionMode?: "sequential" | "parallel" };
+          if (def.name.startsWith("mcp__") && def.executionMode === undefined && readOnly(created, def.name) !== true) def.executionMode = "sequential";
         }
       });
       pi.on("before_agent_start", (e) => {
-        const others = (t.members ?? [...this.bots.keys()])
-          .filter((id) => id !== botId)
-          .map((id) => this.bots.get(id))
-          .filter((b): b is Bot => b !== undefined);
+        const others = (t.members ?? [...this.bots.keys()]).filter((id) => id !== botId).flatMap((id) => this.bots.get(id) ?? []);
         let instructions = bot.instructions;
         if (others.length > 0) {
           instructions +=
@@ -777,44 +621,31 @@ export class Core {
             "\nTo hand work to one, start a sentence of your final reply with @<id> (several: \"@a, @b and @c ...\"). They receive your whole reply. An @name inside a sentence wakes nobody, so name a bot that way when you only talk about it.";
         }
         const options = (e as { systemPromptOptions: { customPrompt: string; sections?: Record<string, string> } }).systemPromptOptions;
-        const stored = this.opts.store?.thread(t.id);
+        const stored = store?.thread(t.id);
         if (ws && stored) {
           const stateFile = join(ws.dir, ".agents", "state", `${botId}.md`);
           instructions += "\n\n" + hatoRules({ memoryDir: ws.memoryDir, stateFile }) + `\nThis thread's id is ${t.id}.`;
-          const { sections } = contextSections({
-            memoryDir: ws.memoryDir,
-            stateFile,
-            thread: stored,
-            botId,
-            now: new Date(),
-            timeZone: ws.timeZone,
-            carryOver: st.carried ? undefined : (episode?.carryOver ?? undefined),
-          });
+          const carryOver = st.carried ? undefined : (episode?.carryOver ?? undefined);
+          const { sections } = contextSections({ memoryDir: ws.memoryDir, stateFile, thread: stored, botId, now: new Date(), timeZone: ws.timeZone, carryOver });
           st.carried = true;
           options.sections = { ...options.sections, ...sections };
         }
         options.customPrompt = instructions;
       });
-      // Repeat-failure guard: an exact (name, args) call that already failed in this
-      // run never executes again. pi routes every call — including nested ones a tool
-      // makes through ctx.executeTool, e.g. codemode scripts — through this hook.
+      // Every call, nested codemode calls included, passes here. One identical retry of a failed call is allowed.
       pi.on("tool_call", async (e) => {
         const ev = e as { toolName: string; input: unknown };
-        const sig = `${ev.toolName}:${JSON.stringify(ev.input)}`;
-        const seen = st.failedSigs.get(sig);
-        // One identical retry is allowed for transient errors; the third is blocked.
+        const seen = st.failedSigs.get(`${ev.toolName}:${JSON.stringify(ev.input)}`);
         if (seen !== undefined && seen.count >= 2) {
           return { block: true, reason: `This exact call already failed: ${seen.error.slice(0, 300)}. Change the arguments or stop.` };
         }
-        const stored = this.opts.store?.thread(t.id);
+        const stored = store?.thread(t.id);
         if (!ws || !stored) return undefined;
         const call = { name: ev.toolName, input: ev.input };
         const never = neverAllowed(call, { home: homedir(), stateDir: ws.stateDir, cwd });
         if (never) return { block: true, reason: never };
         const path = (ev.input as { path?: unknown } | null)?.path;
-        if (stored.audience === "shared" && ev.toolName === "bash") {
-          return { block: true, reason: "Shell commands are not allowed in a shared chat." };
-        }
+        if (stored.audience === "shared" && ev.toolName === "bash") return { block: true, reason: "Shell commands are not allowed in a shared chat." };
         if (
           stored.audience === "shared" &&
           FILE_TOOLS.includes(ev.toolName) &&
@@ -823,14 +654,8 @@ export class Core {
         ) {
           return { block: true, reason: "Memory and state files cannot be read in a shared chat." };
         }
-        const annotations = (sessionHolder.session?.getToolDefinition(ev.toolName) as { annotations?: { readOnlyHint?: boolean } } | undefined)?.annotations;
-        const kind = toolKind({ ...call, readOnlyHint: annotations?.readOnlyHint });
-        const verdict = decide({
-          mode: capMode(stored.mode, bot.maxMode),
-          kind,
-          unattended: t.unattended,
-          allowedForChat: t.allowed.has(ev.toolName),
-        });
+        const kind = toolKind({ ...call, readOnlyHint: readOnly(created, ev.toolName) });
+        const verdict = decide({ mode: capMode(stored.mode, bot.maxMode), kind, unattended: t.unattended, allowedForChat: t.allowed.has(ev.toolName) });
         if (verdict === "run") return undefined;
         if (verdict === "refuse") {
           st.refused.push({ tool: ev.toolName, label: JSON.stringify(ev.input).slice(0, 120) });
@@ -846,58 +671,29 @@ export class Core {
         return undefined;
       });
       pi.on("before_provider_request", (e) => {
-        if (st.declBytes !== undefined) return;
-        const payload = (e as { payload?: { tools?: unknown[] } }).payload;
-        if (!payload?.tools) return;
-        // Byte count is over the raw tool array so it is exact for any provider
-        // shape (Anthropic name/input_schema, OpenAI function wrappers, ...).
-        st.declBytes = Buffer.byteLength(JSON.stringify(payload.tools));
-        st.declSnapshot = payload.tools.map((raw) => {
-          const tool = raw as {
-            name?: string;
-            description?: string;
-            function?: { name?: string; description?: string };
-          };
-          return { name: tool.name ?? tool.function?.name, description: tool.description ?? tool.function?.description };
-        });
+        const tools = (e as { payload?: { tools?: { name?: string; function?: { name?: string } }[] } }).payload?.tools;
+        if (st.declBytes !== undefined || !tools) return;
+        st.declBytes = Buffer.byteLength(JSON.stringify(tools));
+        st.declTools = tools.map((tool) => tool.name ?? tool.function?.name ?? "?");
       });
     };
     const factories: unknown[] = [ext];
 
-    // MCP servers for this bot. Server exposure stays "hidden" and the allow-listed
-    // tools override it with "direct", so non-allow-listed tools are unreachable in
-    // every mode. In codemode and hybrid the codemode extension then decides how the
-    // model sees them: "only" hides the direct declarations and inlines every callable
-    // tool's full declaration into the codemode description, "on" keeps the direct
-    // declarations and adds a script-call line to each.
+    // Servers stay hidden and only the bot's listed tools are direct, so unlisted tools are unreachable in every mode.
     const mcpServerNames = Object.keys(bot.mcp);
     if (mcpServerNames.length > 0) {
       const servers = mcpServerNames.map((name) => {
         const config = this.mcpServers[name];
         if (!config) throw new Error(`bot ${botId}: unknown MCP server "${name}"`);
         const toolExposure = Object.fromEntries((bot.mcp[name] ?? []).map((tool) => [tool, "direct" as const]));
-        return {
-          name,
-          config: { ...config, exposure: "hidden" as const, toolExposure },
-          source: "hato-core",
-          scope: "extension" as const,
-        };
+        return { name, config: { ...config, exposure: "hidden" as const, toolExposure }, source: "hato-core", scope: "extension" as const };
       });
-      factories.push(
-        createMcpExtension({
-          loadConfig: () => ({ servers, errors: [], autoEnableCodemode: false }),
-          logPath: join(this.runDir, "mcp.log"),
-        }),
-      );
+      factories.push(createMcpExtension({ loadConfig: () => ({ servers, errors: [], autoEnableCodemode: false }), logPath: join(this.runDir, "mcp.log") }));
     }
-    if (this.mcpExposure !== "direct") {
-      factories.push(
-        createCodemodeExtension({
-          mode: this.mcpExposure === "codemode" ? "only" : "on",
-          ...(mcpServerNames.length > 0 ? { inlineBudget: Number.MAX_SAFE_INTEGER } : {}),
-          models: false,
-        }),
-      );
+    const codemode = this.mcpExposure !== "direct";
+    if (codemode) {
+      const inline = mcpServerNames.length > 0 ? { inlineBudget: Number.MAX_SAFE_INTEGER } : {};
+      factories.push(createCodemodeExtension({ mode: this.mcpExposure === "codemode" ? "only" : "on", ...inline, models: false }));
     }
 
     const agentsPath = ws ? join(ws.dir, "AGENTS.md") : undefined;
@@ -909,7 +705,7 @@ export class Core {
       cwd,
       agentDir,
       extensionFactories: factories as never[],
-      additionalSkillPaths: [...(bot.skills ?? []), ...(t.skills?.[botId] ?? [])],
+      additionalSkillPaths: bot.skills ?? [],
       noSkills: !(bot.skills && bot.skills.length > 0),
       noContextFiles: !agentsFile,
       agentsFilesOverride: () => ({ agentsFiles: agentsFile ? [agentsFile] : [] }),
@@ -917,38 +713,33 @@ export class Core {
     });
     await resourceLoader.reload();
 
-    const host = {
-      botIds: () => [...this.bots.keys()],
-      sendHandoff: (to: string, text: string): string | undefined => {
-        if (!this.bots.has(to)) {
-          return `Unknown bot "${to}". Known bots: ${[...this.bots.keys()].join(", ")}.`;
-        }
-        if (t.hops >= HOP_LIMIT) {
-          return `Hop limit reached (${HOP_LIMIT} hand-offs in this thread). Answer with what you have.`;
-        }
-        if (this.threads.get(t.id) !== t) return "This chat was deleted.";
-        t.hops++;
-        this.post(t.id, botId, text, { noMentions: true, wake: [to] });
-        return undefined;
-      },
-      saveDraft: (draft: { to: string; channel: "email" | "linkedin"; role_url: string; text: string }): number => {
-        const n = ++this.draftCount;
-        appendFileSync(this.draftsPath, `${JSON.stringify({ n, ...draft, at: new Date().toISOString() })}\n`);
-        return n;
-      },
-    };
-    const added = this.opts.store ? controlTools(this.controlHost(), { botId, threadId: t.id }) : [];
-    const customTools = [...createTools(bot.tools ?? [], host), ...added];
+    const added = store ? controlTools(this.controlHost(), { botId, threadId: t.id }) : [];
+    const customTools = [
+      ...createTools(bot.tools ?? [], {
+        sendHandoff: (to, text) => {
+          if (!this.bots.has(to)) return `Unknown bot "${to}". Known bots: ${[...this.bots.keys()].join(", ")}.`;
+          if (t.hops >= HOP_LIMIT) return `Hop limit reached (${HOP_LIMIT} hand-offs in this thread). Answer with what you have.`;
+          if (this.threads.get(t.id) !== t) return "This chat was deleted.";
+          t.hops++;
+          this.post(t.id, botId, text, { wake: [to] });
+          return undefined;
+        },
+        saveDraft: (draft) => {
+          const n = ++this.draftCount;
+          appendFileSync(join(this.runDir, "drafts.jsonl"), `${JSON.stringify({ n, ...draft, at: new Date().toISOString() })}\n`);
+          return n;
+        },
+      }),
+      ...added,
+    ];
 
-    // Built-in tools pi activates by default; a bot keeps the ones it lists.
-    // undefined means pi's own defaults (the app case), [] means none.
-    const BUILT_INS = ["read", "bash", "edit", "write", "ls", "grep", "find", "powershell"];
-    const toolSelection = bot.tools === undefined
-      ? {}
-      : mcpServerNames.length > 0
-        // An empty allowlist disables MCP tools too, so MCP bots use a denylist instead.
-        ? { excludeTools: BUILT_INS.filter((name) => !(bot.tools ?? []).includes(name)) }
-        : { tools: [...bot.tools, ...added.map((tool) => tool.name), ...(this.mcpExposure !== "direct" ? ["codemode"] : [])] };
+    // No tools list means pi's defaults. An MCP bot gets a denylist, because an allowlist also hides MCP tools.
+    const toolSelection =
+      bot.tools === undefined
+        ? {}
+        : mcpServerNames.length > 0
+          ? { excludeTools: BUILT_INS.filter((name) => !(bot.tools ?? []).includes(name)) }
+          : { tools: [...bot.tools, ...added.map((tool) => tool.name), ...(codemode ? ["codemode"] : [])] };
 
     const { session } = await createAgentSession({
       cwd,
@@ -964,97 +755,68 @@ export class Core {
         : SessionManager.inMemory(cwd),
       settingsManager: SettingsManager.inMemory({ compaction: { enabled: this.opts.sessionDir !== undefined } }),
     });
-    sessionHolder.session = session;
+    created = session;
     await session.bindExtensions({});
-    // codemode registers defaultActive: false; nothing else activates it once MCP
-    // tools are direct, so activate it explicitly.
-    if (this.mcpExposure !== "direct") {
-      session.setActiveToolsByName([...session.getActiveToolNames(), "codemode"]);
-    }
+    if (codemode) session.setActiveToolsByName([...session.getActiveToolNames(), "codemode"]);
 
     session.subscribe((ev) => {
       const run = st.currentRun;
       if (!run) return;
       if (ev.type === "message_update") {
         const streamEv = (ev as { assistantMessageEvent?: { type: string; delta?: string } }).assistantMessageEvent;
-        if (streamEv?.type === "text_delta" && streamEv.delta) {
-          this.emit({ kind: "delta", thread: t.id, bot: botId, run: run.index, text: streamEv.delta });
-        }
+        if (streamEv?.type === "text_delta" && streamEv.delta) this.emit({ kind: "delta", thread: t.id, bot: botId, run: run.index, text: streamEv.delta });
       } else if (ev.type === "tool_execution_start") {
-        const rec: ToolCallMetrics = { name: ev.toolName, args: ev.args, at: Date.now() };
+        const rec: ToolCall = { name: ev.toolName, args: ev.args };
         st.toolOrder.set(ev.toolCallId, rec);
         run.tools.push(rec);
         if (run.tools.length > RUN_TOOL_LIMIT) this.halt(t, st, botId, `Stopped after ${RUN_TOOL_LIMIT} tool calls`);
       } else if (ev.type === "tool_execution_end") {
         const rec = st.toolOrder.get(ev.toolCallId);
-        if (rec) {
-          rec.ms = ev.durationMs;
-          rec.isError = ev.isError;
-          st.turnCalls++;
-          if (ev.isError) {
-            const content = (ev.result as { content?: { type: string; text?: string }[] } | undefined)?.content;
-            const text = (content ?? []).map((c) => (typeof c?.text === "string" ? c.text : "")).join("\n");
-            if (text) rec.error = text.slice(0, 500);
-            const sig = `${rec.name}:${JSON.stringify(rec.args)}`;
-            const seen = st.failedSigs.get(sig);
-            if (seen) {
-              seen.count++;
-            } else {
-              st.failedSigs.set(sig, { error: (text || "unknown error").slice(0, 500), count: 1 });
-            }
-            st.turnFailures++;
-          }
-          const written = (rec.args as { path?: unknown } | null)?.path;
-          if (
-            !ev.isError &&
-            ws &&
-            (rec.name === "write" || rec.name === "edit") &&
-            typeof written === "string" &&
-            pathIsPrivate(expandTilde(written, homedir()), { memoryDir: ws.memoryDir, stateDir: ws.memoryDir }, cwd)
-          ) {
-            void this.memoryWriter?.wrote(resolve(cwd, expandTilde(written, homedir()))).then((result) => {
+        if (!rec) return;
+        rec.ms = ev.durationMs;
+        rec.isError = ev.isError;
+        st.turnCalls++;
+        if (ev.isError) {
+          const content = (ev.result as { content?: { text?: string }[] } | undefined)?.content ?? [];
+          const text = content.map((c) => (typeof c?.text === "string" ? c.text : "")).join("\n");
+          if (text) rec.error = text.slice(0, 500);
+          const sig = `${rec.name}:${JSON.stringify(rec.args)}`;
+          const seen = st.failedSigs.get(sig);
+          if (seen) seen.count++;
+          else st.failedSigs.set(sig, { error: (text || "unknown error").slice(0, 500), count: 1 });
+          st.turnFailures++;
+        }
+        const written = (rec.args as { path?: unknown } | null)?.path;
+        if (!ev.isError && ws && (rec.name === "write" || rec.name === "edit") && typeof written === "string") {
+          const path = expandTilde(written, homedir());
+          if (pathIsPrivate(path, { memoryDir: ws.memoryDir, stateDir: ws.memoryDir }, cwd)) {
+            void this.memoryWriter?.wrote(resolve(cwd, path)).then((result) => {
               if (result.conflict) this.post(t.id, "system", result.conflict, { wake: [botId] });
             });
           }
-          this.emit({ kind: "tool", thread: t.id, bot: botId, run: run.index, name: ev.toolName, ms: ev.durationMs, isError: ev.isError });
         }
+        this.emit({ kind: "tool", thread: t.id, bot: botId, run: run.index, name: ev.toolName, ms: ev.durationMs, isError: ev.isError });
       } else if (ev.type === "turn_start") {
         st.turnCalls = 0;
         st.turnFailures = 0;
       } else if (ev.type === "turn_end") {
-        // Guard, turn-based: a turn in which the bot called tools and every call
-        // failed (blocked repeats count) is a bad turn; anything else resets.
-        if (st.turnCalls > 0 && st.turnFailures === st.turnCalls) {
-          st.badTurns++;
-        } else {
-          st.badTurns = 0;
-        }
+        st.badTurns = st.turnCalls > 0 && st.turnFailures === st.turnCalls ? st.badTurns + 1 : 0;
         if (st.badTurns >= 3 && !st.guardAbort) {
           st.guardAbort = true;
           session.abort().catch(() => {});
         }
         const msg = ev.message;
-        if (msg.role === "assistant") {
-          run.turns++;
-          run.modelMs += msg.durationMs ?? 0;
-          run.usage.input += msg.usage.input;
-          run.usage.output += msg.usage.output;
-          run.usage.cacheRead += msg.usage.cacheRead;
-          run.usage.cacheWrite += msg.usage.cacheWrite;
-          run.turnUsage.push({
-            input: msg.usage.input,
-            output: msg.usage.output,
-            cacheRead: msg.usage.cacheRead,
-            cacheWrite: msg.usage.cacheWrite,
-            ms: msg.durationMs ?? 0,
-          });
-        }
+        if (msg.role !== "assistant") return;
+        const ms = msg.durationMs ?? 0;
+        run.turns++;
+        run.modelMs += ms;
+        for (const key of ["input", "output", "cacheRead", "cacheWrite"] as const) run.usage[key] += msg.usage[key];
+        run.turnUsage.push({ input: msg.usage.input, output: msg.usage.output, cacheRead: msg.usage.cacheRead, cacheWrite: msg.usage.cacheWrite, ms });
       }
     });
     return session;
   }
 
-  // Resolves when no run is active or queued for the thread.
   idle(threadId: string): Promise<void> {
     const t = this.thread(threadId);
     if (t.busy === 0) return Promise.resolve();
@@ -1064,10 +826,7 @@ export class Core {
   dispose(): void {
     clearInterval(this.sweeper);
     for (const t of this.threads.values()) {
-      for (const st of t.bots.values()) {
-        st.session?.dispose();
-      }
+      for (const st of t.bots.values()) st.session?.dispose();
     }
   }
 }
-
