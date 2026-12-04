@@ -14,7 +14,14 @@ const SIZE: (f32, f32) = (1100.0, 720.0);
 const SCALE: f32 = 2.0;
 const SILENT_ROLES: [&str; 4] = ["", "none", "generic", "group"];
 
-type Scene = (&'static str, fn() -> App);
+#[derive(Clone, Copy)]
+enum Poke {
+    Still,
+    Hover(&'static str),
+    Click(&'static str),
+}
+
+type Scene = (&'static str, fn() -> App, Poke);
 
 fn bot(id: &str, description: &str) -> Bot {
     Bot { id: id.into(), description: description.into() }
@@ -191,6 +198,12 @@ pub fn down() -> App {
     s
 }
 
+pub fn down_empty() -> App {
+    let mut s = empty();
+    s.link = Link::Down(DOWN.into());
+    s
+}
+
 fn depth(elements: &[ElementInfo], mut at: usize) -> usize {
     let mut depth = 0;
     while let Some(parent) = elements[at].parent {
@@ -218,36 +231,46 @@ fn dump(name: &str, rt: &Runtime<App>, out: &mut String) {
 }
 
 pub fn write(dir: &Path) -> Result<(), String> {
-    let scenes: [Scene; 15] = [
-        ("chat", chat),
-        ("streaming", streaming),
-        ("new-chat", new_chat),
-        ("empty", empty),
-        ("ask", ask),
-        ("deny", deny),
-        ("delete", confirm_delete),
-        ("members", members),
-        ("older", older),
-        ("run-error", run_error),
-        ("markdown", markdown),
-        ("routines", routines),
-        ("no-routines", no_routines),
-        ("down", down),
-        ("down-empty", || {
-            let mut s = empty();
-            s.link = Link::Down(DOWN.into());
-            s
-        }),
+    let scenes: [Scene; 17] = [
+        ("chat", chat, Poke::Still),
+        ("streaming", streaming, Poke::Still),
+        ("new-chat", new_chat, Poke::Still),
+        ("empty", empty, Poke::Still),
+        ("ask", ask, Poke::Still),
+        ("deny", deny, Poke::Still),
+        ("delete", confirm_delete, Poke::Still),
+        ("members", members, Poke::Still),
+        ("older", older, Poke::Still),
+        ("run-error", run_error, Poke::Still),
+        ("markdown", markdown, Poke::Still),
+        ("routines", routines, Poke::Still),
+        ("no-routines", no_routines, Poke::Still),
+        ("down", down, Poke::Still),
+        ("down-empty", down_empty, Poke::Still),
+        ("hover", chat, Poke::Hover("thread/t2")),
+        ("focus", chat, Poke::Click("composer-field")),
     ];
     let gpu = Gpu::headless();
     let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
     let (width, height) = ((SIZE.0 * SCALE) as u32, (SIZE.1 * SCALE) as u32);
     let target = Offscreen::new(&gpu.device, width, height);
     let mut tree = String::new();
-    for ((scene, state), dark) in scenes.iter().flat_map(|scene| [(scene, true), (scene, false)]) {
+    for ((scene, state, poke), dark) in scenes.iter().flat_map(|scene| [(scene, true), (scene, false)]) {
         let name = format!("{scene}-{}", if dark { "dark" } else { "light" });
         let mut rt = Runtime::new(state(), ui::view, SIZE, Env::new(dark, SCALE));
         rt.frame(0.0);
+        match *poke {
+            Poke::Still => {}
+            Poke::Hover(key) | Poke::Click(key) => {
+                let (x, y) = rt.find(key).ok_or_else(|| format!("{key} is not on screen"))?;
+                rt.pointer_move(x, y);
+                if matches!(poke, Poke::Click(_)) {
+                    rt.pointer_down(x, y);
+                    rt.pointer_up(x, y);
+                }
+                rt.frame(0.5);
+            }
+        }
         rt.settle_all();
         rt.frame(1.0);
         renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, &mut rt);
