@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
+import type { Mode } from "./domain.ts";
 
 export type Bot = {
   id: string;
@@ -15,6 +16,7 @@ export type Bot = {
   model?: string;
   // Absolute skill paths loaded for this bot's sessions.
   skills?: string[];
+  maxMode?: Mode;
 };
 
 export function loadBot(path: string): Bot {
@@ -22,7 +24,7 @@ export function loadBot(path: string): Bot {
     name?: string;
     description?: string;
     model?: string;
-    hato?: { tools?: string[]; mcp?: Record<string, string[]>; model?: string };
+    hato?: { tools?: string[]; mcp?: Record<string, string[]>; model?: string; max_mode?: Mode };
   }>(readFileSync(path, "utf8"));
   if (!frontmatter.name) throw new Error(`bot file ${path}: frontmatter missing name`);
   // A file with no hato: key takes defaults: pi's built-in tools, no MCP,
@@ -36,5 +38,6 @@ export function loadBot(path: string): Bot {
     mcp: frontmatter.hato?.mcp ?? {},
     instructions: body.trim(),
     model,
+    maxMode: frontmatter.hato?.max_mode,
   };
 }

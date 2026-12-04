@@ -4,11 +4,17 @@
 // by the app's UUID in the protocol; inside the core a bot's id is its name,
 // because that is what people type after @.
 import { createInterface } from "node:readline";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, watch } from "node:fs";
 import { join } from "node:path";
-import { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { Core, type CoreEvent } from "./core.ts";
+import { ModelRuntime, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { Core, type AskAnswer, type CoreEvent, type Workspace } from "./core.ts";
 import { loadBot, type Bot } from "./bots.ts";
+import { calendarTools, type CalendarRequest } from "./calendar.ts";
+import type { Mode, Store } from "./domain.ts";
+import { mailTools } from "./mail.ts";
+import { loadRoutines, Scheduler, type Routine } from "./routines.ts";
+import { serveControl } from "./socket.ts";
+import { openStore } from "./store.ts";
 
 function argValue(flag: string): string | undefined {
   const i = process.argv.indexOf(flag);
@@ -29,6 +35,20 @@ const runsRoot: string = runsDir;
 mkdirSync(sessionsRoot, { recursive: true });
 mkdirSync(runsRoot, { recursive: true });
 
+const stateDir = argValue("--state");
+const workspaceDir = argValue("--workspace");
+const mailFile = argValue("--mail");
+const store: Store | undefined = stateDir ? openStore(join(stateDir, "hato.db")) : undefined;
+const workspace: Workspace | undefined =
+  stateDir && workspaceDir
+    ? {
+        dir: workspaceDir,
+        memoryDir: argValue("--memory") ?? join(workspaceDir, "memory"),
+        stateDir,
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      }
+    : undefined;
+
 const log = (msg: string) => console.error(`[server] ${msg}`);
 const send = (obj: Record<string, unknown>) => process.stdout.write(`${JSON.stringify(obj)}\n`);
 
@@ -44,6 +64,60 @@ const threadMembers = new Map<string, string[]>();
 
 let defaultModel = "";
 let core: Core | undefined;
+let control: { close(): void } | undefined;
+let routines: Routine[] = [];
+let hostCount = 0;
+const hostWaiters = new Map<number, (result: unknown) => void>();
+
+const mail = mailFile
+  ? mailTools({
+      account: async () => {
+        const saved = JSON.parse(readFileSync(mailFile, "utf8")) as { address: string; password: string };
+        return { user: saved.address, password: saved.password };
+      },
+    })
+  : undefined;
+const calendar = calendarTools({
+  request: (request: CalendarRequest) =>
+    new Promise((resolve) => {
+      const id = ++hostCount;
+      hostWaiters.set(id, resolve);
+      send({ ev: "host", id, kind: "calendar", request });
+    }),
+});
+
+function extraTools(bot: Bot): ToolDefinition[] {
+  return [
+    ...(mail && bot.tools?.includes("mail") ? mail.tools : []),
+    ...(bot.tools?.includes("calendar") ? calendar : []),
+  ];
+}
+
+const scheduler = store
+  ? new Scheduler({ store, fire: (routine) => requireCore().runRoutine(routine) })
+  : undefined;
+const routinesDir = workspaceDir ? join(workspaceDir, ".agents", "hato", "routines") : undefined;
+
+function sendRoutines(): void {
+  if (!store) return;
+  send({ ev: "routines", routines: routines.map((r) => ({ id: r.id, description: r.description, enabled: store.routineEnabled(r.id) })) });
+}
+
+function reloadRoutines(): void {
+  if (!routinesDir || !scheduler) return;
+  const loaded = loadRoutines(routinesDir);
+  routines = loaded.routines;
+  for (const message of loaded.errors) send({ ev: "error", message });
+  scheduler.setRoutines(routines);
+  sendRoutines();
+}
+
+function threadPayload(id: string): Record<string, unknown> {
+  const thread = store?.thread(id);
+  return thread
+    ? { title: thread.title, threadKind: thread.kind, mode: thread.mode, members: thread.members.map(botKey), parent: thread.parentThreadId }
+    : {};
+}
 
 const runtime = await ModelRuntime.create({ modelsPath: modelsFile, authPath: authFile });
 
@@ -99,6 +173,12 @@ function forward(e: CoreEvent): void {
     case "message":
       send({ ev: "message", thread: e.thread, author: botKey(e.author), text: e.text });
       break;
+    case "thread":
+      send({ ev: "thread", thread: e.thread, ...threadPayload(e.thread) });
+      break;
+    case "ask":
+      send({ ev: "ask", thread: e.thread, run: e.run, bot: botKey(e.bot), id: e.id, tool: e.tool, input: e.input, toolKind: e.toolKind });
+      break;
   }
 }
 
@@ -135,7 +215,19 @@ function handle(op: Record<string, unknown>): void {
       const model = runtime.getModel(provider, rest.join("/"));
       if (!model) throw new Error(`unknown default model "${defaultModel}"`);
       if (!core) {
-        core = new Core({ runtime, model, bots: asBots(), runDir: runsRoot, sessionDir, onEvent: forward });
+        core = new Core({ runtime, model, bots: asBots(), runDir: runsRoot, sessionDir, onEvent: forward, store, workspace, extraTools });
+        if (store && stateDir) {
+          control = serveControl(core.controlHost(), join(stateDir, "control.sock"));
+          reloadRoutines();
+          scheduler?.start();
+          if (routinesDir && existsSync(routinesDir)) {
+            let timer: NodeJS.Timeout | undefined;
+            watch(routinesDir, () => {
+              clearTimeout(timer);
+              timer = setTimeout(reloadRoutines, 300);
+            });
+          }
+        }
       } else {
         // The default model is fixed at core construction; a second config recreates
         // the core only when the model actually changed. Sessions persist on disk.
@@ -168,6 +260,10 @@ function handle(op: Record<string, unknown>): void {
       const thread = String(op.thread);
       const members = ((op.members as string[]) ?? []).map((key) => keyToName.get(key) ?? key);
       threadMembers.set(thread, (op.members as string[]) ?? []);
+      if (store) {
+        if (store.thread(thread)) store.setMembers(thread, members);
+        else store.createThread({ id: thread, kind: members.length > 1 ? "group" : "direct", title: String(op.title ?? "Chat"), members });
+      }
       // Workspace skills arrive per bot key as absolute paths; the core keys
       // its bots by name.
       const skills: Record<string, string[]> = {};
@@ -190,13 +286,39 @@ function handle(op: Record<string, unknown>): void {
     case "stop":
       requireCore().stop(String(op.thread));
       break;
+    case "mode":
+      store?.setMode(String(op.thread), op.mode as Mode);
+      break;
+    case "answer":
+      requireCore().answer(String(op.id), { decision: op.decision as AskAnswer["decision"], note: op.note ? String(op.note) : undefined });
+      break;
+    case "routine":
+      store?.setRoutineEnabled(String(op.id), op.enabled === true);
+      scheduler?.setRoutines(routines);
+      sendRoutines();
+      break;
+    case "routine_run": {
+      const routine = routines.find((r) => r.id === String(op.id));
+      if (!routine) throw new Error(`unknown routine "${String(op.id)}"`);
+      void requireCore().runRoutine(routine);
+      break;
+    }
+    case "wake":
+      scheduler?.wake();
+      break;
+    case "host_result": {
+      const waiter = hostWaiters.get(Number(op.id));
+      hostWaiters.delete(Number(op.id));
+      waiter?.(op.result);
+      break;
+    }
     case "drop":
       requireCore().drop(String(op.thread));
       threadMembers.delete(String(op.thread));
+      store?.deleteThread(String(op.thread));
       break;
     case "shutdown":
-      core?.dispose();
-      process.exit(0);
+      shutdown();
       break;
     default:
       throw new Error(`unknown op "${String(op.op)}"`);
@@ -213,10 +335,16 @@ rl.on("line", (line) => {
     send({ ev: "error", message: err instanceof Error ? err.message : String(err) });
   }
 });
-rl.on("close", () => {
+function shutdown(): never {
+  scheduler?.stop();
+  control?.close();
+  mail?.close();
   core?.dispose();
+  store?.close();
   process.exit(0);
-});
+}
+
+rl.on("close", shutdown);
 process.on("uncaughtException", (err) => {
   log(`uncaught: ${err.message}`);
 });

@@ -1,5 +1,6 @@
 import { appendFileSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import {
   createAgentSession,
   createCodemodeExtension,
@@ -10,10 +11,17 @@ import {
   type AgentSession,
   type ModelRuntime,
   type McpServerConfig,
+  type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type { Model } from "@earendil-works/pi-ai/compat";
 import type { Bot } from "./bots.ts";
 import { createTools } from "./tools.ts";
+import { contextSections, hatoRules, pathIsPrivate } from "./context.ts";
+import { controlTools } from "./control.ts";
+import type { Author, ControlEvent, ControlHost, Message, MessageKind, Store, ToolKind } from "./domain.ts";
+import { createMemoryWriter } from "./memory-writes.ts";
+import { capMode, decide, neverAllowed, refusedSummary, toolKind } from "./permissions.ts";
+import type { Routine } from "./routines.ts";
 
 export type ThreadMessage = {
   seq: number;
@@ -62,6 +70,12 @@ export type RunMetrics = {
 };
 
 export const HOP_LIMIT = 8;
+export const SEND_DEPTH_LIMIT = 4;
+
+export type Workspace = { dir: string; memoryDir: string; stateDir: string; timeZone: string };
+export type AskAnswer = { decision: "allow" | "allow_chat" | "deny"; note?: string };
+
+const FILE_TOOLS = ["read", "write", "edit", "ls", "grep", "find"];
 
 type BotThreadState = {
   seenSeq: number;
@@ -81,6 +95,8 @@ type BotThreadState = {
   turnFailures: number;
   badTurns: number;
   guardAbort: boolean;
+  refused: { tool: string; label: string }[];
+  carried: boolean;
 };
 
 type ThreadState = {
@@ -89,6 +105,8 @@ type ThreadState = {
   lastSeq: number;
   busy: number;
   hops: number;
+  depth: number;
+  allowed: Set<string>;
   waiters: (() => void)[];
   bots: Map<string, BotThreadState>;
   // Set by configureThread: the bots of this conversation and the folder sessions
@@ -116,7 +134,9 @@ export type CoreEvent =
       turns: number;
       usage: { input: number; output: number; cacheRead: number; cacheWrite: number };
     }
-  | { kind: "idle"; thread: string };
+  | { kind: "idle"; thread: string }
+  | { kind: "thread"; thread: string }
+  | { kind: "ask"; thread: string; bot: string; run: number; id: string; tool: string; input: unknown; toolKind: ToolKind };
 
 export type CoreOptions = {
   runtime: ModelRuntime;
@@ -129,7 +149,12 @@ export type CoreOptions = {
   // When given, bot sessions are file-backed in this directory and resumed across
   // restarts. Benches omit it and stay in memory.
   sessionDir?: (threadId: string, botId: string) => string;
+  store?: Store;
+  workspace?: Workspace;
+  extraTools?: (bot: Bot) => ToolDefinition[];
 };
+
+type PendingReturn = { target: string; from: { threadId: string; botId: string }; afterSeq: number; wake: boolean };
 
 export class Core {
   readonly runtime: ModelRuntime;
@@ -140,6 +165,12 @@ export class Core {
   readonly runs: RunMetrics[] = [];
   readonly mcpServers: Record<string, McpServerConfig>;
   readonly mcpExposure: "direct" | "codemode" | "hybrid";
+  private readonly listeners = new Set<(event: ControlEvent) => void>();
+  private readonly returns: PendingReturn[] = [];
+  private readonly asks = new Map<string, { thread: string; resolve: (answer: AskAnswer) => void }>();
+  private readonly memoryWriter?: { wrote(file: string): Promise<{ committed: boolean; conflict?: string }> };
+  private lastStored?: Message;
+  private askCount = 0;
   private draftCount = 0;
   private readonly draftsPath: string;
   private readonly opts: CoreOptions;
@@ -154,12 +185,113 @@ export class Core {
     this.mcpExposure = opts.mcpExposure ?? "direct";
     this.draftsPath = join(opts.runDir, "drafts.jsonl");
     mkdirSync(opts.runDir, { recursive: true });
+    if (opts.workspace) this.memoryWriter = createMemoryWriter(opts.workspace.memoryDir);
+  }
+
+  private emit(e: CoreEvent): void {
+    this.opts.onEvent?.(e);
+    const { kind, thread, ...rest } = e;
+    for (const listener of this.listeners) listener({ type: kind, threadId: thread, ...rest });
+  }
+
+  controlHost(): ControlHost {
+    const store = this.opts.store;
+    if (!store) throw new Error("the core has no store");
+    return {
+      store,
+      bots: () => [...this.bots.values()].map((b) => ({ id: b.id, description: b.description })),
+      send: (input) => this.send(store, input),
+      subscribe: (listener) => {
+        this.listeners.add(listener);
+        return () => this.listeners.delete(listener);
+      },
+    };
+  }
+
+  private mentioned(pool: string[], author: string, text: string): string[] {
+    return pool.filter((id) => {
+      if (id === author || !this.bots.has(id)) return false;
+      const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return new RegExp(`(?<![A-Za-z0-9_])@${escaped}(?![A-Za-z0-9_])`, "i").test(text);
+    });
+  }
+
+  private send(
+    store: Store,
+    input: { threadId: string; author: Author; text: string; wake?: boolean; from?: { threadId: string; botId: string } },
+  ): Message {
+    const stored = store.thread(input.threadId);
+    if (!stored) throw new Error(`No thread "${input.threadId}".`);
+    const t = this.thread(stored.id);
+    t.members = stored.members;
+    t.cwd ??= this.opts.workspace?.dir;
+    const author = input.author.kind === "bot" ? input.author.botId : input.author.kind;
+    if (input.from) {
+      const depth = this.thread(input.from.threadId).depth;
+      if (depth >= SEND_DEPTH_LIMIT) throw new Error(`Hop limit reached (${SEND_DEPTH_LIMIT}). Answer with what you have.`);
+      t.depth = depth + 1;
+    }
+    let wake: string[] = [];
+    if (input.wake !== false) {
+      const named = this.mentioned(stored.members, author, input.text);
+      const lead = stored.members.find((id) => id !== author);
+      wake = named.length > 0 ? named : lead ? [lead] : [];
+    }
+    this.emit({ kind: "thread", thread: stored.id });
+    const seq = this.post(stored.id, author, input.text, { wake, kind: input.from ? "handoff" : "chat" });
+    if (input.from) this.returns.push({ target: stored.id, from: input.from, afterSeq: seq, wake: input.wake !== false });
+    return this.lastStored!;
+  }
+
+  private settleReturns(t: ThreadState): void {
+    for (let i = this.returns.length - 1; i >= 0; i--) {
+      const pending = this.returns[i]!;
+      if (pending.target !== t.id) continue;
+      this.returns.splice(i, 1);
+      const reply = t.messages.findLast((m) => m.seq > pending.afterSeq && m.author !== "user" && m.author !== pending.from.botId);
+      if (!reply) continue;
+      const title = this.opts.store?.thread(t.id)?.title ?? t.id;
+      this.post(pending.from.threadId, reply.author, `Answer from "${title}":\n${reply.text}`, {
+        wake: pending.wake ? [pending.from.botId] : [],
+        kind: "handoff_result",
+      });
+    }
+  }
+
+  answer(id: string, answer: AskAnswer): void {
+    const ask = this.asks.get(id);
+    if (!ask) return;
+    this.asks.delete(id);
+    ask.resolve(answer);
+  }
+
+  async runRoutine(routine: Routine): Promise<"ran" | "failed"> {
+    const store = this.controlHost().store;
+    const members = [routine.lead, ...routine.bots.filter((id) => id !== routine.lead)];
+    const existing = store.listThreads().find((x) => x.routineId === routine.id);
+    const stored = existing ?? store.createThread({ kind: "routine", title: routine.id, members, routineId: routine.id, mode: routine.mode });
+    store.setMembers(stored.id, members);
+    store.setMode(stored.id, routine.mode);
+    const carry = store
+      .history(stored.id, { limit: 3 })
+      .map((m) => `${m.author.kind === "bot" ? m.author.botId : m.author.kind}: ${m.text}`)
+      .join("\n");
+    this.drop(stored.id);
+    store.newEpisode(stored.id, carry || undefined);
+    const t = this.thread(stored.id);
+    t.members = members;
+    t.cwd = this.opts.workspace?.dir;
+    const before = this.runs.length;
+    this.emit({ kind: "thread", thread: stored.id });
+    this.post(stored.id, "user", routine.prompt, { wake: [routine.lead], kind: "routine_prompt" });
+    await this.idle(stored.id);
+    return this.runs.slice(before).some((r) => r.threadId === stored.id && r.error) ? "failed" : "ran";
   }
 
   thread(id: string): ThreadState {
     let t = this.threads.get(id);
     if (!t) {
-      t = { id, messages: [], lastSeq: 0, busy: 0, hops: 0, waiters: [], bots: new Map() };
+      t = { id, messages: [], lastSeq: 0, busy: 0, hops: 0, depth: 0, allowed: new Set(), waiters: [], bots: new Map() };
       this.threads.set(id, t);
     }
     return t;
@@ -179,7 +311,7 @@ export class Core {
   // Persisted history is untouched: resuming reads the session directory again.
   setBots(bots: Bot[]): void {
     const next = new Map(bots.map((b) => [b.id, b]));
-    const signature = (b: Bot) => JSON.stringify([b.description, b.tools ?? null, b.mcp, b.instructions, b.model ?? null, b.skills ?? null]);
+    const signature = (b: Bot) => JSON.stringify([b.description, b.tools ?? null, b.mcp, b.instructions, b.model ?? null, b.skills ?? null, b.maxMode ?? null]);
     const dropped = new Set<string>();
     for (const [id, old] of this.bots) {
       const replacement = next.get(id);
@@ -203,6 +335,9 @@ export class Core {
     for (const st of t?.bots.values() ?? []) {
       void st.session?.abort();
     }
+    for (const [id, ask] of this.asks) {
+      if (ask.thread === threadId) this.answer(id, { decision: "deny", note: "The run was stopped." });
+    }
   }
 
   // Dispose the thread's sessions and forget its state entirely.
@@ -220,12 +355,25 @@ export class Core {
     threadId: string,
     author: string,
     text: string,
-    opts: { noMentions?: boolean; wake?: string[] } = {},
+    opts: { noMentions?: boolean; wake?: string[]; kind?: MessageKind } = {},
   ): number {
     const t = this.thread(threadId);
     const msg: ThreadMessage = { seq: ++t.lastSeq, author, text, at: Date.now() };
     t.messages.push(msg);
-    this.opts.onEvent?.({ kind: "message", thread: threadId, author, text });
+    if (author === "user") {
+      t.hops = 0;
+      t.depth = 0;
+    }
+    const store = this.opts.store;
+    if (store) {
+      if (!store.thread(threadId)) {
+        const members = t.members ?? [];
+        store.createThread({ id: threadId, kind: members.length > 1 ? "group" : "direct", title: text.slice(0, 60), members });
+      }
+      const stored: Author = author === "user" || author === "system" ? { kind: author } : { kind: "bot", botId: author };
+      this.lastStored = store.addMessage({ threadId, author: stored, text, kind: opts.kind });
+    }
+    this.emit({ kind: "message", thread: threadId, author, text });
     let targets: string[];
     if (opts.wake) {
       targets = opts.wake;
@@ -234,12 +382,7 @@ export class Core {
     } else {
       // Same word rule as the app's mentionRange: no letter, number or underscore
       // directly before the @ or after the name, so names with spaces or dots work.
-      const pool = t.members ?? [...this.bots.keys()];
-      targets = pool.filter((id) => {
-        if (id === author || !this.bots.has(id)) return false;
-        const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        return new RegExp(`(?<![A-Za-z0-9_])@${escaped}(?![A-Za-z0-9_])`, "i").test(text);
-      });
+      targets = this.mentioned(t.members ?? [...this.bots.keys()], author, text);
       // Mentions in a bot's own messages are hand-offs and count against the hop
       // limit; over it, nobody is woken. User mentions are free.
       if (author !== "user" && targets.length > 0) {
@@ -257,7 +400,7 @@ export class Core {
   private botState(t: ThreadState, botId: string): BotThreadState {
     let st = t.bots.get(botId);
     if (!st) {
-      st = { seenSeq: 0, phase: "idle", pendingWake: false, toolOrder: new Map(), failedSigs: new Map(), turnCalls: 0, turnFailures: 0, badTurns: 0, guardAbort: false };
+      st = { seenSeq: 0, phase: "idle", pendingWake: false, toolOrder: new Map(), failedSigs: new Map(), turnCalls: 0, turnFailures: 0, badTurns: 0, guardAbort: false, refused: [], carried: false };
       t.bots.set(botId, st);
     }
     return st;
@@ -319,8 +462,8 @@ export class Core {
           error: message,
         };
         this.runs.push(failed);
-        this.opts.onEvent?.({ kind: "run_start", thread: t.id, bot: botId, run: failed.index });
-        this.opts.onEvent?.({
+        this.emit({ kind: "run_start", thread: t.id, bot: botId, run: failed.index });
+        this.emit({
           kind: "run_end", thread: t.id, bot: botId, run: failed.index,
           error: message, turns: 0, usage: failed.usage,
         });
@@ -330,7 +473,8 @@ export class Core {
       st.phase = "idle";
       t.busy--;
       if (t.busy === 0) {
-        this.opts.onEvent?.({ kind: "idle", thread: t.id });
+        this.settleReturns(t);
+        this.emit({ kind: "idle", thread: t.id });
         const waiters = t.waiters.splice(0);
         for (const resolve of waiters) resolve();
       }
@@ -357,7 +501,7 @@ export class Core {
       prompt,
     };
     this.runs.push(run);
-    this.opts.onEvent?.({ kind: "run_start", thread: t.id, bot: botId, run: run.index });
+    this.emit({ kind: "run_start", thread: t.id, bot: botId, run: run.index });
     st.currentRun = run;
     st.toolOrder = new Map();
     st.failedSigs = new Map();
@@ -365,6 +509,7 @@ export class Core {
     st.turnFailures = 0;
     st.badTurns = 0;
     st.guardAbort = false;
+    st.refused = [];
     try {
       await session.prompt(prompt);
     } catch (err) {
@@ -376,18 +521,23 @@ export class Core {
     const last = session.messages.findLast((m) => m.role === "assistant");
     if (last && last.role === "assistant") {
       if (last.stopReason === "error") run.error = last.errorMessage ?? "model error";
-      const text = last.content
-        .filter((c): c is { type: "text"; text: string } => c.type === "text")
-        .map((c) => c.text)
-        .join("\n")
-        .trim();
+      const text = [
+        last.content
+          .filter((c): c is { type: "text"; text: string } => c.type === "text")
+          .map((c) => c.text)
+          .join("\n")
+          .trim(),
+        refusedSummary(st.refused),
+      ]
+        .filter((part) => part !== "")
+        .join("\n\n");
       if (text && !run.error) {
         run.finalText = text;
         this.post(t.id, botId, text);
       }
     }
     if (st.guardAbort) run.error = "stopped after 3 turns of only failed tool calls";
-    this.opts.onEvent?.({
+    this.emit({
       kind: "run_end",
       thread: t.id,
       bot: botId,
@@ -419,6 +569,8 @@ export class Core {
       model = resolved;
     }
     const cwd = t.cwd ?? this.runDir;
+    const ws = this.opts.workspace;
+    const episode = this.opts.store?.thread(t.id) ? this.opts.store.openEpisode(t.id) : undefined;
     const agentDir = join(this.runDir, "agent");
     mkdirSync(agentDir, { recursive: true });
 
@@ -454,13 +606,29 @@ export class Core {
             others.map((b) => `- ${b.id}: ${b.description}`).join("\n") +
             "\nTo hand work to one, write @<id> in your final reply. They receive your whole reply. Only mention a bot when you want it to act.";
         }
-        (e as { systemPromptOptions: { customPrompt: string } }).systemPromptOptions.customPrompt =
-          instructions;
+        const options = (e as { systemPromptOptions: { customPrompt: string; sections?: Record<string, string> } }).systemPromptOptions;
+        const stored = this.opts.store?.thread(t.id);
+        if (ws && stored) {
+          const stateFile = join(ws.dir, ".agents", "state", `${botId}.md`);
+          instructions += "\n\n" + hatoRules({ memoryDir: ws.memoryDir, stateFile });
+          const { sections } = contextSections({
+            memoryDir: ws.memoryDir,
+            stateFile,
+            thread: stored,
+            botId,
+            now: new Date(),
+            timeZone: ws.timeZone,
+            carryOver: st.carried ? undefined : (episode?.carryOver ?? undefined),
+          });
+          st.carried = true;
+          options.sections = { ...options.sections, ...sections };
+        }
+        options.customPrompt = instructions;
       });
       // Repeat-failure guard: an exact (name, args) call that already failed in this
       // run never executes again. pi routes every call — including nested ones a tool
       // makes through ctx.executeTool, e.g. codemode scripts — through this hook.
-      pi.on("tool_call", (e) => {
+      pi.on("tool_call", async (e) => {
         const ev = e as { toolName: string; input: unknown };
         const sig = `${ev.toolName}:${JSON.stringify(ev.input)}`;
         const seen = st.failedSigs.get(sig);
@@ -468,6 +636,40 @@ export class Core {
         if (seen !== undefined && seen.count >= 2) {
           return { block: true, reason: `This exact call already failed: ${seen.error.slice(0, 300)}. Change the arguments or stop.` };
         }
+        const stored = this.opts.store?.thread(t.id);
+        if (!ws || !stored) return undefined;
+        const call = { name: ev.toolName, input: ev.input };
+        const never = neverAllowed(call, { home: homedir(), stateDir: ws.stateDir, cwd });
+        if (never) return { block: true, reason: never };
+        const path = (ev.input as { path?: unknown } | null)?.path;
+        if (
+          stored.audience === "shared" &&
+          FILE_TOOLS.includes(ev.toolName) &&
+          typeof path === "string" &&
+          pathIsPrivate(path, { memoryDir: ws.memoryDir, stateDir: join(ws.dir, ".agents", "state") }, cwd)
+        ) {
+          return { block: true, reason: "Memory and state files cannot be read in a shared chat." };
+        }
+        const annotations = (sessionHolder.session?.getToolDefinition(ev.toolName) as { annotations?: { readOnlyHint?: boolean } } | undefined)?.annotations;
+        const kind = toolKind({ ...call, readOnlyHint: annotations?.readOnlyHint });
+        const verdict = decide({
+          mode: capMode(stored.mode, bot.maxMode),
+          kind,
+          unattended: stored.kind === "routine",
+          allowedForChat: t.allowed.has(ev.toolName),
+        });
+        if (verdict === "run") return undefined;
+        if (verdict === "refuse") {
+          st.refused.push({ tool: ev.toolName, label: JSON.stringify(ev.input).slice(0, 120) });
+          return { block: true, reason: "Not allowed in this run." };
+        }
+        const id = `ask_${++this.askCount}`;
+        const answer = await new Promise<AskAnswer>((resolve) => {
+          this.asks.set(id, { thread: t.id, resolve });
+          this.emit({ kind: "ask", thread: t.id, bot: botId, run: st.currentRun?.index ?? -1, id, tool: ev.toolName, input: ev.input, toolKind: kind });
+        });
+        if (answer.decision === "allow_chat") t.allowed.add(ev.toolName);
+        if (answer.decision === "deny") return { block: true, reason: answer.note || "The user denied this call." };
         return undefined;
       });
       pi.on("before_provider_request", (e) => {
@@ -554,7 +756,11 @@ export class Core {
         return n;
       },
     };
-    const customTools = createTools(bot.tools ?? [], host);
+    const added = [
+      ...(this.opts.store ? controlTools(this.controlHost(), { botId, threadId: t.id }) : []),
+      ...(this.opts.extraTools?.(bot) ?? []),
+    ];
+    const customTools = [...createTools(bot.tools ?? [], host), ...added];
 
     // Built-in tools pi activates by default; a bot keeps the ones it lists.
     // undefined means pi's own defaults (the app case), [] means none.
@@ -564,7 +770,7 @@ export class Core {
       : mcpServerNames.length > 0
         // An empty allowlist disables MCP tools too, so MCP bots use a denylist instead.
         ? { excludeTools: BUILT_INS.filter((name) => !(bot.tools ?? []).includes(name)) }
-        : { tools: bot.tools };
+        : { tools: [...bot.tools, ...added.map((tool) => tool.name)] };
 
     const { session } = await createAgentSession({
       cwd,
@@ -576,7 +782,7 @@ export class Core {
       ...toolSelection,
       customTools,
       sessionManager: this.opts.sessionDir
-        ? SessionManager.continueRecent(cwd, this.opts.sessionDir(t.id, botId))
+        ? SessionManager.continueRecent(cwd, this.opts.sessionDir(t.id, botId) + (episode && episode.n > 1 ? `-e${episode.n}` : ""))
         : SessionManager.inMemory(cwd),
       settingsManager: SettingsManager.inMemory({ compaction: { enabled: false } }),
     });
@@ -594,7 +800,7 @@ export class Core {
       if (ev.type === "message_update") {
         const streamEv = (ev as { assistantMessageEvent?: { type: string; delta?: string } }).assistantMessageEvent;
         if (streamEv?.type === "text_delta" && streamEv.delta) {
-          this.opts.onEvent?.({ kind: "delta", thread: t.id, bot: botId, run: run.index, text: streamEv.delta });
+          this.emit({ kind: "delta", thread: t.id, bot: botId, run: run.index, text: streamEv.delta });
         }
       } else if (ev.type === "tool_execution_start") {
         const rec: ToolCallMetrics = { name: ev.toolName, args: ev.args, at: Date.now() };
@@ -619,7 +825,19 @@ export class Core {
             }
             st.turnFailures++;
           }
-          this.opts.onEvent?.({ kind: "tool", thread: t.id, bot: botId, run: run.index, name: ev.toolName, ms: ev.durationMs, isError: ev.isError });
+          const written = (rec.args as { path?: unknown } | null)?.path;
+          if (
+            !ev.isError &&
+            ws &&
+            (rec.name === "write" || rec.name === "edit") &&
+            typeof written === "string" &&
+            pathIsPrivate(written, { memoryDir: ws.memoryDir, stateDir: ws.memoryDir }, cwd)
+          ) {
+            void this.memoryWriter?.wrote(resolve(cwd, written)).then((result) => {
+              if (result.conflict) this.post(t.id, "system", result.conflict, { wake: [botId] });
+            });
+          }
+          this.emit({ kind: "tool", thread: t.id, bot: botId, run: run.index, name: ev.toolName, ms: ev.durationMs, isError: ev.isError });
         }
       } else if (ev.type === "turn_start") {
         st.turnCalls = 0;

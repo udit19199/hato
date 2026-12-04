@@ -141,8 +141,8 @@ coreA.dispose();
 // (b) at the hop limit a mention wakes nobody.
 const dirB = mkdtempSync(join(tmpdir(), "hato-faux-b-"));
 const coreB = await mentionCore(dirB, "mention");
-coreB.thread("t").hops = HOP_LIMIT;
 coreB.post("t", "user", "@alpha start");
+coreB.thread("t").hops = HOP_LIMIT;
 await coreB.idle("t");
 check("hop limit: beta never ran", coreB.runs.filter((r) => r.bot === "beta").length === 0);
 coreB.dispose();
