@@ -12,6 +12,7 @@ rm -rf "$out"
 mkdir -p "$out"
 cp "$client/target/release/hato" "$out/hato"
 cp "$icon" "$out/hato.png"
+bash "$client/scripts/copy-core.sh" "$out/core"
 
 cat > "$out/hato.desktop" <<EOF
 [Desktop Entry]

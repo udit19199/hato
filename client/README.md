@@ -10,5 +10,6 @@ Run every command from `client/`. Builds use at most 2 jobs.
 - Release build: `cargo build --release`. The binary is `target/release/hato`.
 - Tests: `cargo test`.
 - Snapshot mode: `target/release/hato --snapshot <dir>` writes PNGs of the screens to `<dir>`. It opens no window.
-- Mac bundle: `bash scripts/bundle-macos.sh` builds `target/bundle/Hato.app`. It is ad-hoc signed, not notarised, and has no icon yet.
-- Linux bundle: `bash scripts/bundle-linux.sh <icon.png>` builds `target/bundle/hato-linux/` with the binary, `hato.desktop` and the icon.
+- Mac bundle: `bash scripts/bundle-macos.sh` builds `target/bundle/Hato.app`. It is ad-hoc signed, not notarised, and has no icon yet. The core and its production dependencies are copied to `Contents/Resources/core` (`scripts/copy-core.sh`).
+- Linux bundle: `bash scripts/bundle-linux.sh <icon.png>` builds `target/bundle/hato-linux/` with the binary, `core/`, `hato.desktop` and the icon.
+- Node: the client looks at `--node`, `HATO_NODE`, `PATH`, then the usual install places (Homebrew, Volta, fnm, nvm, asdf, mise; `/usr/bin` and snap on Linux). It needs Node 24 or later.

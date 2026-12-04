@@ -11,6 +11,7 @@ cargo build --release --manifest-path "$client/Cargo.toml"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
 cp "$client/target/release/hato" "$app/Contents/MacOS/hato"
+bash "$client/scripts/copy-core.sh" "$app/Contents/Resources/core"
 
 cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
