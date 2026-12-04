@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, unlinkSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname } from "node:path";
 import { createInterface } from "node:readline";
@@ -95,8 +95,9 @@ export function serveControl(host: ControlHost, socketPath: string): { close(): 
       }
     });
   });
-  server.on("listening", () => chmodSync(socketPath, 0o600));
+  const umask = process.umask(0o177);
   server.listen(socketPath);
+  process.umask(umask);
   return {
     close() {
       server.close();

@@ -20,7 +20,7 @@ import { contextSections, hatoRules, pathIsPrivate } from "./context.ts";
 import { controlTools } from "./control.ts";
 import type { Author, ControlEvent, ControlHost, Message, MessageKind, Store, ToolKind } from "./domain.ts";
 import { createMemoryWriter } from "./memory-writes.ts";
-import { capMode, decide, neverAllowed, refusedSummary, toolKind } from "./permissions.ts";
+import { capMode, decide, expandTilde, neverAllowed, refusedSummary, toolKind } from "./permissions.ts";
 import type { Routine } from "./routines.ts";
 
 export type ThreadMessage = {
@@ -107,6 +107,7 @@ type ThreadState = {
   hops: number;
   depth: number;
   allowed: Set<string>;
+  unattended: boolean;
   waiters: (() => void)[];
   bots: Map<string, BotThreadState>;
   // Set by configureThread: the bots of this conversation and the folder sessions
@@ -154,7 +155,7 @@ export type CoreOptions = {
   extraTools?: (bot: Bot) => ToolDefinition[];
 };
 
-type PendingReturn = { target: string; from: { threadId: string; botId: string }; afterSeq: number; wake: boolean };
+type PendingReturn = { target: string; from: { threadId: string; botId: string }; afterSeq: number; firstRun: number; wake: boolean };
 
 export class Core {
   readonly runtime: ModelRuntime;
@@ -227,9 +228,10 @@ export class Core {
     t.cwd ??= this.opts.workspace?.dir;
     const author = input.author.kind === "bot" ? input.author.botId : input.author.kind;
     if (input.from) {
-      const depth = this.thread(input.from.threadId).depth;
-      if (depth >= SEND_DEPTH_LIMIT) throw new Error(`Hop limit reached (${SEND_DEPTH_LIMIT}). Answer with what you have.`);
-      t.depth = depth + 1;
+      const source = this.thread(input.from.threadId);
+      if (source.depth >= SEND_DEPTH_LIMIT) throw new Error(`Hop limit reached (${SEND_DEPTH_LIMIT}). Answer with what you have.`);
+      t.depth = source.depth + 1;
+      t.unattended = source.unattended;
     }
     let wake: string[] = [];
     if (input.wake !== false) {
@@ -239,7 +241,7 @@ export class Core {
     }
     this.emit({ kind: "thread", thread: stored.id });
     const seq = this.post(stored.id, author, input.text, { wake, kind: input.from ? "handoff" : "chat" });
-    if (input.from) this.returns.push({ target: stored.id, from: input.from, afterSeq: seq, wake: input.wake !== false });
+    if (input.from) this.returns.push({ target: stored.id, from: input.from, afterSeq: seq, firstRun: this.runs.length, wake: input.wake !== false });
     return this.lastStored!;
   }
 
@@ -248,10 +250,16 @@ export class Core {
       const pending = this.returns[i]!;
       if (pending.target !== t.id) continue;
       this.returns.splice(i, 1);
-      const reply = t.messages.findLast((m) => m.seq > pending.afterSeq && m.author !== "user" && m.author !== pending.from.botId);
-      if (!reply) continue;
+      if (!this.threads.has(pending.from.threadId)) continue;
+      const replies = t.messages.filter((m) => m.seq > pending.afterSeq && m.author !== "user" && m.author !== "system" && m.author !== pending.from.botId);
+      const failed = this.runs.slice(pending.firstRun).filter((r) => r.threadId === t.id && r.error);
       const title = this.opts.store?.thread(t.id)?.title ?? t.id;
-      this.post(pending.from.threadId, reply.author, `Answer from "${title}":\n${reply.text}`, {
+      const body = [
+        ...replies.map((m) => `${m.author}: ${m.text}`),
+        ...failed.map((r) => `${r.bot} failed: ${r.error}`),
+      ].join("\n");
+      this.thread(pending.from.threadId).depth = t.depth;
+      this.post(pending.from.threadId, replies.at(-1)?.author ?? "system", `Answer from "${title}":\n${body || "No answer."}`, {
         wake: pending.wake ? [pending.from.botId] : [],
         kind: "handoff_result",
       });
@@ -267,6 +275,7 @@ export class Core {
 
   async runRoutine(routine: Routine): Promise<"ran" | "failed"> {
     const store = this.controlHost().store;
+    if (!this.bots.has(routine.lead)) return "failed";
     const members = [routine.lead, ...routine.bots.filter((id) => id !== routine.lead)];
     const existing = store.listThreads().find((x) => x.routineId === routine.id);
     const stored = existing ?? store.createThread({ kind: "routine", title: routine.id, members, routineId: routine.id, mode: routine.mode });
@@ -281,9 +290,13 @@ export class Core {
     const t = this.thread(stored.id);
     t.members = members;
     t.cwd = this.opts.workspace?.dir;
+    t.unattended = true;
     const before = this.runs.length;
     this.emit({ kind: "thread", thread: stored.id });
-    this.post(stored.id, "user", routine.prompt, { wake: [routine.lead], kind: "routine_prompt" });
+    this.post(stored.id, "user", routine.prompt, {
+      wake: [...new Set([routine.lead, ...this.mentioned(members, "user", routine.prompt)])],
+      kind: "routine_prompt",
+    });
     await this.idle(stored.id);
     return this.runs.slice(before).some((r) => r.threadId === stored.id && r.error) ? "failed" : "ran";
   }
@@ -291,7 +304,7 @@ export class Core {
   thread(id: string): ThreadState {
     let t = this.threads.get(id);
     if (!t) {
-      t = { id, messages: [], lastSeq: 0, busy: 0, hops: 0, depth: 0, allowed: new Set(), waiters: [], bots: new Map() };
+      t = { id, messages: [], lastSeq: 0, busy: 0, hops: 0, depth: 0, allowed: new Set(), unattended: false, waiters: [], bots: new Map() };
       this.threads.set(id, t);
     }
     return t;
@@ -348,6 +361,12 @@ export class Core {
       st.session?.dispose();
     }
     this.threads.delete(threadId);
+    for (let i = this.returns.length - 1; i >= 0; i--) {
+      if (this.returns[i]!.target === threadId) this.returns.splice(i, 1);
+    }
+    for (const [id, ask] of this.asks) {
+      if (ask.thread === threadId) this.answer(id, { decision: "deny", note: "The chat was deleted." });
+    }
   }
 
   // Append a message and wake the bots it addresses. Returns the message seq.
@@ -531,7 +550,7 @@ export class Core {
       ]
         .filter((part) => part !== "")
         .join("\n\n");
-      if (text && !run.error) {
+      if (text && !run.error && this.threads.get(t.id) === t) {
         run.finalText = text;
         this.post(t.id, botId, text);
       }
@@ -642,11 +661,14 @@ export class Core {
         const never = neverAllowed(call, { home: homedir(), stateDir: ws.stateDir, cwd });
         if (never) return { block: true, reason: never };
         const path = (ev.input as { path?: unknown } | null)?.path;
+        if (stored.audience === "shared" && ev.toolName === "bash") {
+          return { block: true, reason: "Shell commands are not allowed in a shared chat." };
+        }
         if (
           stored.audience === "shared" &&
           FILE_TOOLS.includes(ev.toolName) &&
           typeof path === "string" &&
-          pathIsPrivate(path, { memoryDir: ws.memoryDir, stateDir: join(ws.dir, ".agents", "state") }, cwd)
+          pathIsPrivate(expandTilde(path, homedir()), { memoryDir: ws.memoryDir, stateDir: join(ws.dir, ".agents", "state") }, cwd)
         ) {
           return { block: true, reason: "Memory and state files cannot be read in a shared chat." };
         }
@@ -655,7 +677,7 @@ export class Core {
         const verdict = decide({
           mode: capMode(stored.mode, bot.maxMode),
           kind,
-          unattended: stored.kind === "routine",
+          unattended: t.unattended,
           allowedForChat: t.allowed.has(ev.toolName),
         });
         if (verdict === "run") return undefined;
@@ -831,9 +853,9 @@ export class Core {
             ws &&
             (rec.name === "write" || rec.name === "edit") &&
             typeof written === "string" &&
-            pathIsPrivate(written, { memoryDir: ws.memoryDir, stateDir: ws.memoryDir }, cwd)
+            pathIsPrivate(expandTilde(written, homedir()), { memoryDir: ws.memoryDir, stateDir: ws.memoryDir }, cwd)
           ) {
-            void this.memoryWriter?.wrote(resolve(cwd, written)).then((result) => {
+            void this.memoryWriter?.wrote(resolve(cwd, expandTilde(written, homedir()))).then((result) => {
               if (result.conflict) this.post(t.id, "system", result.conflict, { wake: [botId] });
             });
           }

@@ -10,7 +10,6 @@ import type {
   SearchHit,
   Thread,
   ThreadKind,
-  ToolKind,
 } from "./domain.ts";
 
 export type ControlCaller = { botId: string; threadId: string };
@@ -139,9 +138,7 @@ export function sendToThread(
 ): { thread: Thread; message: Message } {
   const thread = host.store.thread(input.threadId);
   if (!thread) throw new Error(`No thread "${input.threadId}".`);
-  if (input.caller && callerAudience(host, input.caller) === "shared" && thread.audience !== "shared") {
-    throw new Error(`Thread "${thread.title}" is private. A shared chat cannot reach it.`);
-  }
+  checkReach(host, thread, input.caller);
   const message = host.send({
     threadId: thread.id,
     author: input.caller ? { kind: "bot", botId: input.caller.botId } : { kind: "user" },
@@ -187,12 +184,19 @@ export function createThread(
   return { thread, message };
 }
 
+function checkReach(host: ControlHost, thread: Thread, caller?: ControlCaller): void {
+  if (callerAudience(host, caller) === "shared" && thread.audience !== "shared") {
+    throw new Error(`Thread "${thread.title}" is private. A shared chat cannot reach it.`);
+  }
+}
+
 export function setMembers(
   host: ControlHost,
-  input: { threadId: string; add?: string[]; remove?: string[] },
+  input: { threadId: string; add?: string[]; remove?: string[]; caller?: ControlCaller },
 ): Thread {
   const thread = host.store.thread(input.threadId);
   if (!thread) throw new Error(`No thread "${input.threadId}".`);
+  checkReach(host, thread, input.caller);
   const add = input.add ?? [];
   const remove = input.remove ?? [];
   checkBots(host, [...add, ...remove]);
@@ -208,6 +212,7 @@ export function setMode(
 ): Thread {
   const thread = host.store.thread(input.threadId);
   if (!thread) throw new Error(`No thread "${input.threadId}".`);
+  checkReach(host, thread, input.caller);
   const mode = parseMode(input.mode);
   const callerThread = input.caller ? host.store.thread(input.caller.threadId) : undefined;
   if (callerThread && MODE_RANK[mode] > MODE_RANK[callerThread.mode]) {
@@ -343,7 +348,7 @@ export function controlTools(host: ControlHost, caller: ControlCaller): ToolDefi
       }),
       execute: async (_id, params) =>
         attempt(() => {
-          const thread = setMembers(host, { threadId: params.threadId, add: params.add, remove: params.remove });
+          const thread = setMembers(host, { threadId: params.threadId, add: params.add, remove: params.remove, caller });
           return `Members of "${thread.title}": ${thread.members.join(", ")}.`;
         }),
     }),
@@ -365,19 +370,4 @@ export function controlTools(host: ControlHost, caller: ControlCaller): ToolDefi
         }),
     }),
   ];
-}
-
-export function controlToolKind(name: string): ToolKind | undefined {
-  if (name === "list_bots" || name === "list_threads" || name === "read_thread" || name === "search_threads") {
-    return "read";
-  }
-  if (
-    name === "send_to_thread" ||
-    name === "create_thread" ||
-    name === "set_members" ||
-    name === "set_mode"
-  ) {
-    return "edit";
-  }
-  return undefined;
 }

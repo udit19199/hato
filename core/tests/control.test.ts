@@ -24,7 +24,7 @@ import type {
   Store,
   Thread,
 } from "../src/domain.ts";
-import { controlToolKind, controlTools, type ControlCaller } from "../src/control.ts";
+import { controlTools, type ControlCaller } from "../src/control.ts";
 import { serveControl } from "../src/socket.ts";
 
 class FakeStore implements Store {
@@ -224,18 +224,6 @@ async function invoke(host: FakeHost, caller: ControlCaller, name: string, param
   const first = response.content[0];
   return { text: first?.type === "text" ? first.text : "", isError: response.isError === true };
 }
-
-test("controlToolKind maps the read tools and the edit tools", () => {
-  assert.equal(controlToolKind("list_bots"), "read");
-  assert.equal(controlToolKind("list_threads"), "read");
-  assert.equal(controlToolKind("read_thread"), "read");
-  assert.equal(controlToolKind("search_threads"), "read");
-  assert.equal(controlToolKind("send_to_thread"), "edit");
-  assert.equal(controlToolKind("create_thread"), "edit");
-  assert.equal(controlToolKind("set_members"), "edit");
-  assert.equal(controlToolKind("set_mode"), "edit");
-  assert.equal(controlToolKind("other"), undefined);
-});
 
 test("list_bots shows every bot with its description", async () => {
   const { host, plans } = setup();

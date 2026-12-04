@@ -149,7 +149,7 @@ function botKey(name: string): string {
 // split per bot, so existing chats keep their pi history.
 function sessionDir(threadId: string, botId: string): string {
   const key = nameToKey.get(botId) ?? botId;
-  const members = threadMembers.get(threadId) ?? [];
+  const members = threadMembers.get(threadId) ?? store?.thread(threadId)?.members ?? [];
   return join(sessionsRoot, members.length > 1 ? `${threadId}-${key}` : threadId);
 }
 

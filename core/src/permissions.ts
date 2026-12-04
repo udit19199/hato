@@ -43,7 +43,8 @@ function hasEntries(value: unknown): boolean {
   return Array.isArray(value) && value.length > 0;
 }
 
-function expandTilde(path: string, home: string): string {
+export function expandTilde(raw: string, home: string): string {
+  const path = raw.startsWith("@") ? raw.slice(1) : raw;
   if (path === "~") return home;
   if (path.startsWith("~/")) return home + path.slice(1);
   return path;

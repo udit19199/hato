@@ -29,6 +29,10 @@ export function loadBot(path: string): Bot {
   if (!frontmatter.name) throw new Error(`bot file ${path}: frontmatter missing name`);
   // A file with no hato: key takes defaults: pi's built-in tools, no MCP,
   // the core default model. "inherit" means the same as no model at all.
+  const maxMode = frontmatter.hato?.max_mode;
+  if (maxMode !== undefined && maxMode !== "supervised" && maxMode !== "auto" && maxMode !== "full") {
+    throw new Error(`bot file ${path}: hato.max_mode: expected supervised, auto or full`);
+  }
   const model = frontmatter.hato?.model
     ?? (frontmatter.model && frontmatter.model !== "inherit" ? frontmatter.model : undefined);
   return {
@@ -38,6 +42,6 @@ export function loadBot(path: string): Bot {
     mcp: frontmatter.hato?.mcp ?? {},
     instructions: body.trim(),
     model,
-    maxMode: frontmatter.hato?.max_mode,
+    maxMode,
   };
 }

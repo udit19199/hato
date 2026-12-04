@@ -91,6 +91,14 @@ test("the server keeps threads in the store, serves the socket and runs a routin
   assert.match(hato("threads"), /status please/);
   assert.match(hato("search", "status"), /status please/);
 
+  hato("create", "alpha,beta", "@alpha @beta status please", "--wait");
+  const group = { thread: { id: String((await server.waitFor((e) => e.ev === "thread" && e.threadKind === "group")).thread) } };
+  await server.waitFor((e) => e.ev === "idle" && e.thread === group.thread.id);
+  const split = readdirSync(join(dir, "state", "sessions"));
+  assert.ok(split.includes(`${group.thread.id}-K-A`) && split.includes(`${group.thread.id}-K-B`));
+  assert.match(String(server.events.findLast((e) => e.ev === "run_end" && e.bot === "K-B")?.text), /beta done/);
+  assert.equal(statSync(join(dir, "state", "hato.db")).mode & 0o777, 0o600);
+
   const before = server.events.length;
   server.op({ op: "routine_run", id: "ping" });
   const routineThread = await server.waitFor((e) => e.ev === "thread" && e.threadKind === "routine", before);
