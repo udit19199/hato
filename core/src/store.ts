@@ -1,20 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { chmodSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import type {
-  Audience,
-  Author,
-  Episode,
-  Message,
-  MessageKind,
-  Mode,
-  RoutineOutcome,
-  SearchHit,
-  SettingKey,
-  Store,
-  Thread,
-  ThreadKind,
-} from "./domain.ts";
+import type { Audience, Author, Episode, Message, MessageKind, Mode, RoutineOutcome, SearchHit, SettingKey, Store, Thread } from "./domain.ts";
 
 const SCHEMA = `
 CREATE TABLE routines (
@@ -91,104 +78,26 @@ CREATE TABLE settings (
 
 const MIGRATIONS: string[] = [SCHEMA, SETTINGS_SCHEMA];
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+const THREAD =
+  "SELECT id, kind, title, audience, mode, parent_thread_id AS parentThreadId, routine_id AS routineId, last_seq AS lastSeq, last_activity_at AS lastActivityAt, created_at AS createdAt," +
+  " (SELECT json_group_array(bot_id ORDER BY position) FROM thread_members WHERE thread_id = threads.id) AS members FROM threads";
+const MESSAGE = "SELECT id, thread_id AS threadId, seq, episode_id AS episodeId, author, kind, text, created_at AS createdAt FROM messages";
+const EPISODE = "SELECT id, thread_id AS threadId, n, opened_at AS openedAt, closed_at AS closedAt, carry_over AS carryOver FROM episodes";
 
-type ThreadRow = {
-  id: string;
-  kind: ThreadKind;
-  title: string;
-  audience: Audience;
-  mode: Mode;
-  parent_thread_id: string | null;
-  routine_id: string | null;
-  last_seq: number;
-  last_activity_at: string;
-  created_at: string;
-};
-
-type EpisodeRow = {
-  id: string;
-  thread_id: string;
-  n: number;
-  opened_at: string;
-  closed_at: string | null;
-  carry_over: string | null;
-};
-
-type MessageRow = {
-  id: string;
-  thread_id: string;
-  seq: number;
-  episode_id: string;
-  author: string;
-  kind: MessageKind;
-  text: string;
-  created_at: string;
-};
-
-type SearchRow = {
-  message_id: string;
-  thread_id: string;
-  title: string;
-  author: string;
-  created_at: string;
-  text: string;
-};
+type Row = Record<string, unknown>;
+type Param = string | number | null;
 
 const now = (): string => new Date().toISOString();
+const toThread = (row: Row) => ({ ...row, members: JSON.parse(row.members as string) }) as Thread;
+const toMessage = (row: Row) => ({ ...row, author: JSON.parse(row.author as string) }) as Message;
 
 function encode(value: bigint, length: number): string {
   let out = "";
-  let rest = value;
-  for (let i = 0; i < length; i++) {
-    out = CROCKFORD[Number(rest & 31n)] + out;
-    rest >>= 5n;
-  }
+  for (let i = 0; i < length; i++) out = CROCKFORD[Number((value >> BigInt(5 * i)) & 31n)] + out;
   return out;
 }
 
-function ulid(): string {
-  return encode(BigInt(Date.now()), 10) + encode(BigInt("0x" + randomBytes(10).toString("hex")), 16);
-}
-
-function toThread(row: ThreadRow, members: string[]): Thread {
-  return {
-    id: row.id,
-    kind: row.kind,
-    title: row.title,
-    audience: row.audience,
-    mode: row.mode,
-    members,
-    parentThreadId: row.parent_thread_id,
-    routineId: row.routine_id,
-    lastSeq: row.last_seq,
-    lastActivityAt: row.last_activity_at,
-    createdAt: row.created_at,
-  };
-}
-
-function toEpisode(row: EpisodeRow): Episode {
-  return {
-    id: row.id,
-    threadId: row.thread_id,
-    n: row.n,
-    openedAt: row.opened_at,
-    closedAt: row.closed_at,
-    carryOver: row.carry_over,
-  };
-}
-
-function toMessage(row: MessageRow): Message {
-  return {
-    id: row.id,
-    threadId: row.thread_id,
-    seq: row.seq,
-    episodeId: row.episode_id,
-    author: JSON.parse(row.author) as Author,
-    kind: row.kind,
-    text: row.text,
-    createdAt: row.created_at,
-  };
-}
+const ulid = () => encode(BigInt(Date.now()), 10) + encode(BigInt("0x" + randomBytes(10).toString("hex")), 16);
 
 function snippet(text: string, terms: string[]): string {
   const lower = text.toLowerCase();
@@ -198,32 +107,20 @@ function snippet(text: string, terms: string[]): string {
   return text.slice(start, start + 200);
 }
 
-function migrate(db: DatabaseSync): void {
-  const version = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
-  if (version > MIGRATIONS.length) {
-    throw new Error("store schema version " + version + " is newer than " + MIGRATIONS.length);
-  }
-  if (version === MIGRATIONS.length) return;
-  db.exec("BEGIN");
-  try {
-    for (let i = version; i < MIGRATIONS.length; i++) db.exec(MIGRATIONS[i]);
-    db.exec("PRAGMA user_version = " + MIGRATIONS.length);
-    db.exec("COMMIT");
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
-}
-
 export function openStore(path: string): Store {
   const db = new DatabaseSync(path);
   if (path !== ":memory:") chmodSync(path, 0o600);
-  db.exec("PRAGMA journal_mode = WAL");
-  db.exec("PRAGMA foreign_keys = ON");
-  db.exec("PRAGMA busy_timeout = 5000");
-  db.exec("PRAGMA synchronous = NORMAL");
-  migrate(db);
-  return new SqliteStore(db);
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL");
+  const store = new SqliteStore(db);
+  const version = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
+  if (version > MIGRATIONS.length) throw new Error("store schema version " + version + " is newer than " + MIGRATIONS.length);
+  if (version < MIGRATIONS.length) {
+    store.tx(() => {
+      for (const sql of MIGRATIONS.slice(version)) db.exec(sql);
+      db.exec("PRAGMA user_version = " + MIGRATIONS.length);
+    });
+  }
+  return store;
 }
 
 class SqliteStore implements Store {
@@ -234,48 +131,39 @@ class SqliteStore implements Store {
     this.db = db;
   }
 
-  createThread(input: {
-    id?: string;
-    kind: ThreadKind;
-    title: string;
-    members: string[];
-    audience?: Audience;
-    mode?: Mode;
-    parentThreadId?: string;
-    routineId?: string;
-  }): Thread {
+  private run(sql: string, ...params: Param[]) {
+    return this.db.prepare(sql).run(...params);
+  }
+
+  private get(sql: string, ...params: Param[]): Row | undefined {
+    return this.db.prepare(sql).get(...params);
+  }
+
+  private all(sql: string, ...params: Param[]): Row[] {
+    return this.db.prepare(sql).all(...params);
+  }
+
+  createThread(input: Parameters<Store["createThread"]>[0]): Thread {
     const id = input.id ?? "thr_" + ulid();
     const at = now();
     return this.tx(() => {
-      if (input.routineId) this.db.prepare("INSERT OR IGNORE INTO routines (id) VALUES (?)").run(input.routineId);
-      this.db
-        .prepare(
-          "INSERT INTO threads (id, kind, title, audience, mode, parent_thread_id, routine_id, last_seq, last_activity_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
-        )
-        .run(
-          id,
-          input.kind,
-          input.title,
-          input.audience ?? "private",
-          input.mode ?? "full",
-          input.parentThreadId ?? null,
-          input.routineId ?? null,
-          at,
-          at,
-        );
-      this.insertMembers(id, input.members);
-      return this.thread(id)!;
+      if (input.routineId) this.run("INSERT OR IGNORE INTO routines (id) VALUES (?)", input.routineId);
+      this.run(
+        "INSERT INTO threads (id, kind, title, audience, mode, parent_thread_id, routine_id, last_activity_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        id, input.kind, input.title, input.audience ?? "private", input.mode ?? "full", input.parentThreadId ?? null, input.routineId ?? null, at, at,
+      );
+      return this.setMembers(id, input.members);
     });
   }
 
   thread(id: string): Thread | undefined {
-    const row = this.db.prepare("SELECT * FROM threads WHERE id = ?").get(id) as ThreadRow | undefined;
-    return row ? toThread(row, this.membersOf(id)) : undefined;
+    const row = this.get(THREAD + " WHERE id = ?", id);
+    return row && toThread(row);
   }
 
   listThreads(filter: { query?: string; memberBot?: string } = {}): Thread[] {
     const where: string[] = [];
-    const params: (string | number)[] = [];
+    const params: string[] = [];
     if (filter.query) {
       where.push("instr(lower(title), lower(?)) > 0");
       params.push(filter.query);
@@ -284,122 +172,78 @@ class SqliteStore implements Store {
       where.push("EXISTS (SELECT 1 FROM thread_members tm WHERE tm.thread_id = threads.id AND tm.bot_id = ?)");
       params.push(filter.memberBot);
     }
-    const sql =
-      "SELECT *, (SELECT json_group_array(bot_id ORDER BY position) FROM thread_members WHERE thread_id = threads.id) AS members FROM threads" +
-      (where.length > 0 ? " WHERE " + where.join(" AND ") : "") +
-      " ORDER BY last_activity_at DESC, created_at DESC";
-    const rows = this.db.prepare(sql).all(...params) as (ThreadRow & { members: string })[];
-    return rows.map((row) => toThread(row, JSON.parse(row.members) as string[]));
+    const sql = THREAD + (where.length > 0 ? " WHERE " + where.join(" AND ") : "") + " ORDER BY last_activity_at DESC, created_at DESC";
+    return this.all(sql, ...params).map(toThread);
   }
 
   setMembers(threadId: string, members: string[]): Thread {
     return this.tx(() => {
-      this.db.prepare("DELETE FROM thread_members WHERE thread_id = ?").run(threadId);
-      this.insertMembers(threadId, members);
+      this.run("DELETE FROM thread_members WHERE thread_id = ?", threadId);
+      members.forEach((botId, position) => this.run("INSERT INTO thread_members (thread_id, bot_id, position) VALUES (?, ?, ?)", threadId, botId, position));
       return this.thread(threadId)!;
     });
   }
 
   setMode(threadId: string, mode: Mode): Thread {
-    this.db.prepare("UPDATE threads SET mode = ? WHERE id = ?").run(mode, threadId);
+    this.run("UPDATE threads SET mode = ? WHERE id = ?", mode, threadId);
     return this.thread(threadId)!;
   }
 
   setTitle(threadId: string, title: string): Thread {
-    this.db.prepare("UPDATE threads SET title = ? WHERE id = ?").run(title, threadId);
+    this.run("UPDATE threads SET title = ? WHERE id = ?", title, threadId);
     return this.thread(threadId)!;
   }
 
   deleteThread(threadId: string): void {
-    this.db.prepare("DELETE FROM threads WHERE id = ?").run(threadId);
+    this.run("DELETE FROM threads WHERE id = ?", threadId);
   }
 
   openEpisode(threadId: string): Episode {
     return this.tx(() => {
-      const open = this.db
-        .prepare("SELECT * FROM episodes WHERE thread_id = ? AND closed_at IS NULL")
-        .get(threadId) as EpisodeRow | undefined;
-      return open ? toEpisode(open) : this.createEpisode(threadId, null);
+      const open = this.get(EPISODE + " WHERE thread_id = ? AND closed_at IS NULL", threadId);
+      return open ? ({ ...open } as Episode) : this.createEpisode(threadId, null);
     });
   }
 
   newEpisode(threadId: string, carryOver?: string): Episode {
     return this.tx(() => {
-      this.db.prepare("UPDATE episodes SET closed_at = ? WHERE thread_id = ? AND closed_at IS NULL").run(now(), threadId);
+      this.run("UPDATE episodes SET closed_at = ? WHERE thread_id = ? AND closed_at IS NULL", now(), threadId);
       return this.createEpisode(threadId, carryOver ? carryOver.slice(0, 600) : null);
     });
   }
 
   addMessage(input: { threadId: string; author: Author; text: string; kind?: MessageKind }): Message {
+    const { threadId, author, text, kind = "chat" } = input;
     return this.tx(() => {
-      const at = now();
-      const seq = (
-        this.db
-          .prepare("UPDATE threads SET last_seq = last_seq + 1, last_activity_at = ? WHERE id = ? RETURNING last_seq")
-          .get(at, input.threadId) as { last_seq: number }
-      ).last_seq;
-      const episode = this.openEpisode(input.threadId);
-      const kind = input.kind ?? "chat";
+      const createdAt = now();
+      const seq = this.get("UPDATE threads SET last_seq = last_seq + 1, last_activity_at = ? WHERE id = ? RETURNING last_seq", createdAt, threadId)!.last_seq as number;
+      const episodeId = this.openEpisode(threadId).id;
       const id = "msg_" + ulid();
-      const result = this.db
-        .prepare(
-          "INSERT INTO messages (id, thread_id, seq, episode_id, author, kind, text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .run(id, input.threadId, seq, episode.id, JSON.stringify(input.author), kind, input.text, at);
+      const result = this.run(
+        "INSERT INTO messages (id, thread_id, seq, episode_id, author, kind, text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        id, threadId, seq, episodeId, JSON.stringify(author), kind, text, createdAt,
+      );
       if (kind === "chat" || kind === "handoff" || kind === "handoff_result") {
-        this.db.prepare("INSERT INTO messages_fts (rowid, text) VALUES (?, ?)").run(result.lastInsertRowid, input.text);
+        this.run("INSERT INTO messages_fts (rowid, text) VALUES (?, ?)", Number(result.lastInsertRowid), text);
       }
-      return {
-        id,
-        threadId: input.threadId,
-        seq,
-        episodeId: episode.id,
-        author: input.author,
-        kind,
-        text: input.text,
-        createdAt: at,
-      };
+      return { id, threadId, seq, episodeId, author, kind, text, createdAt };
     });
   }
 
   history(threadId: string, page: { beforeSeq?: number; limit?: number } = {}): Message[] {
-    const limit = page.limit ?? 50;
-    const rows =
-      page.beforeSeq === undefined
-        ? this.db
-            .prepare("SELECT * FROM (SELECT * FROM messages WHERE thread_id = ? ORDER BY seq DESC LIMIT ?) ORDER BY seq")
-            .all(threadId, limit)
-        : this.db
-            .prepare(
-              "SELECT * FROM (SELECT * FROM messages WHERE thread_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?) ORDER BY seq",
-            )
-            .all(threadId, page.beforeSeq, limit);
-    return (rows as MessageRow[]).map(toMessage);
+    const sql = `SELECT * FROM (${MESSAGE} WHERE thread_id = ? AND seq < coalesce(?, seq + 1) ORDER BY seq DESC LIMIT ?) ORDER BY seq`;
+    return this.all(sql, threadId, page.beforeSeq ?? null, page.limit ?? 50).map(toMessage);
   }
 
   readAround(threadId: string, at: { aroundMessageId?: string; limit?: number } = {}): Message[] {
     const limit = at.limit ?? 30;
-    const target = at.aroundMessageId
-      ? (this.db
-          .prepare("SELECT seq FROM messages WHERE id = ? AND thread_id = ?")
-          .get(at.aroundMessageId, threadId) as { seq: number } | undefined)
-      : undefined;
-    let rows: MessageRow[];
-    if (target) {
-      const newerCount = Math.floor(limit / 2);
-      const older = this.db
-        .prepare("SELECT * FROM messages WHERE thread_id = ? AND seq <= ? ORDER BY seq DESC LIMIT ?")
-        .all(threadId, target.seq, limit - newerCount) as MessageRow[];
-      const newer = this.db
-        .prepare("SELECT * FROM messages WHERE thread_id = ? AND seq > ? ORDER BY seq LIMIT ?")
-        .all(threadId, target.seq, newerCount) as MessageRow[];
-      rows = [...older.reverse(), ...newer];
-    } else {
-      rows = this.db
-        .prepare("SELECT * FROM (SELECT * FROM messages WHERE thread_id = ? ORDER BY seq DESC LIMIT ?) ORDER BY seq")
-        .all(threadId, limit) as MessageRow[];
+    const target = at.aroundMessageId ? (this.get("SELECT seq FROM messages WHERE id = ? AND thread_id = ?", at.aroundMessageId, threadId)?.seq as number | undefined) : undefined;
+    let messages = this.history(threadId, { limit });
+    if (target !== undefined) {
+      const newer = Math.floor(limit / 2);
+      const after = this.all(MESSAGE + " WHERE thread_id = ? AND seq > ? ORDER BY seq LIMIT ?", threadId, target, newer).map(toMessage);
+      messages = [...this.history(threadId, { beforeSeq: target + 1, limit: limit - newer }), ...after];
     }
-    const messages = rows.map(toMessage);
     const out: Message[] = [];
     let budget = 4000;
     for (const message of messages) {
@@ -415,7 +259,7 @@ class SqliteStore implements Store {
     const terms = input.query.split(/[^\p{L}\p{N}_]+/u).filter((term) => term.length > 0);
     if (terms.length === 0) return [];
     const where = ["messages_fts MATCH ?"];
-    const params: (string | number)[] = [terms.map((term) => '"' + term + '"').join(" ")];
+    const params: Param[] = [terms.map((term) => '"' + term + '"').join(" ")];
     if (input.memberBot) {
       where.push("EXISTS (SELECT 1 FROM thread_members tm WHERE tm.thread_id = m.thread_id AND tm.bot_id = ?)");
       params.push(input.memberBot);
@@ -424,108 +268,57 @@ class SqliteStore implements Store {
       where.push("t.audience = ?");
       params.push(input.audience);
     }
-    params.push(input.limit ?? 10);
     const sql =
-      "SELECT m.id AS message_id, m.thread_id, t.title, m.author, m.created_at, m.text" +
-      " FROM messages_fts" +
-      " JOIN messages m ON m.rowid = messages_fts.rowid" +
-      " JOIN threads t ON t.id = m.thread_id" +
-      " WHERE " + where.join(" AND ") +
-      " ORDER BY m.created_at DESC, m.rowid DESC" +
-      " LIMIT ?";
-    const rows = this.db.prepare(sql).all(...params) as SearchRow[];
-    return rows.map((row) => ({
-      messageId: row.message_id,
-      threadId: row.thread_id,
-      threadTitle: row.title,
-      author: JSON.parse(row.author) as Author,
-      createdAt: row.created_at,
-      snippet: snippet(row.text, terms),
-    }));
+      "SELECT m.id AS messageId, m.thread_id AS threadId, t.title AS threadTitle, m.author, m.created_at AS createdAt, m.text FROM messages_fts" +
+      " JOIN messages m ON m.rowid = messages_fts.rowid JOIN threads t ON t.id = m.thread_id" +
+      " WHERE " + where.join(" AND ") + " ORDER BY m.created_at DESC, m.rowid DESC LIMIT ?";
+    return this.all(sql, ...params, input.limit ?? 10).map(({ text, author, ...row }) => ({ ...row, author: JSON.parse(author as string), snippet: snippet(text as string, terms) }) as SearchHit);
   }
 
   routineEnabled(routineId: string): boolean {
-    const row = this.db.prepare("SELECT enabled FROM routines WHERE id = ?").get(routineId) as
-      | { enabled: number }
-      | undefined;
-    return row?.enabled === 1;
+    return this.get("SELECT enabled FROM routines WHERE id = ?", routineId)?.enabled === 1;
   }
 
   setRoutineEnabled(routineId: string, enabled: boolean): void {
-    this.db
-      .prepare("INSERT INTO routines (id, enabled) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET enabled = excluded.enabled")
-      .run(routineId, enabled ? 1 : 0);
+    this.run("INSERT INTO routines (id, enabled) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET enabled = excluded.enabled", routineId, enabled ? 1 : 0);
   }
 
   claimRoutineSlot(routineId: string, scheduledFor: string): boolean {
     return this.tx(() => {
-      this.db.prepare("INSERT OR IGNORE INTO routines (id) VALUES (?)").run(routineId);
-      const result = this.db
-        .prepare("INSERT INTO routine_runs (routine_id, scheduled_for) VALUES (?, ?) ON CONFLICT DO NOTHING")
-        .run(routineId, scheduledFor);
-      return Number(result.changes) > 0;
+      this.run("INSERT OR IGNORE INTO routines (id) VALUES (?)", routineId);
+      return Number(this.run("INSERT INTO routine_runs (routine_id, scheduled_for) VALUES (?, ?) ON CONFLICT DO NOTHING", routineId, scheduledFor).changes) > 0;
     });
   }
 
   finishRoutineSlot(routineId: string, scheduledFor: string, outcome: RoutineOutcome): void {
-    this.db
-      .prepare("UPDATE routine_runs SET outcome = ? WHERE routine_id = ? AND scheduled_for = ?")
-      .run(outcome, routineId, scheduledFor);
+    this.run("UPDATE routine_runs SET outcome = ? WHERE routine_id = ? AND scheduled_for = ?", outcome, routineId, scheduledFor);
   }
 
   lastRoutineSlot(routineId: string): string | undefined {
-    const row = this.db
-      .prepare("SELECT max(scheduled_for) AS scheduled_for FROM routine_runs WHERE routine_id = ?")
-      .get(routineId) as { scheduled_for: string | null };
-    return row.scheduled_for ?? undefined;
+    return (this.get("SELECT max(scheduled_for) AS slot FROM routine_runs WHERE routine_id = ?", routineId)?.slot as string | null) ?? undefined;
   }
 
   getSetting(key: SettingKey): string | undefined {
-    const row = this.db.prepare("SELECT value FROM settings WHERE key = ?").get(key) as { value: string } | undefined;
-    return row ? (JSON.parse(row.value) as string) : undefined;
+    const row = this.get("SELECT value FROM settings WHERE key = ?", key);
+    return row ? (JSON.parse(row.value as string) as string) : undefined;
   }
 
   setSetting(key: SettingKey, value: string): void {
-    this.db
-      .prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value")
-      .run(key, JSON.stringify(value));
+    this.run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", key, JSON.stringify(value));
   }
 
   close(): void {
     this.db.close();
   }
 
-  private membersOf(threadId: string): string[] {
-    return this.db
-      .prepare("SELECT bot_id FROM thread_members WHERE thread_id = ? ORDER BY position")
-      .all(threadId)
-      .map((row) => (row as { bot_id: string }).bot_id);
-  }
-
-  private insertMembers(threadId: string, members: string[]): void {
-    const statement = this.db.prepare("INSERT INTO thread_members (thread_id, bot_id, position) VALUES (?, ?, ?)");
-    members.forEach((botId, position) => statement.run(threadId, botId, position));
-  }
-
   private createEpisode(threadId: string, carryOver: string | null): Episode {
-    const max = this.db.prepare("SELECT max(n) AS n FROM episodes WHERE thread_id = ?").get(threadId) as {
-      n: number | null;
-    };
-    const row: EpisodeRow = {
-      id: "ep_" + ulid(),
-      thread_id: threadId,
-      n: (max.n ?? 0) + 1,
-      opened_at: now(),
-      closed_at: null,
-      carry_over: carryOver,
-    };
-    this.db
-      .prepare("INSERT INTO episodes (id, thread_id, n, opened_at, closed_at, carry_over) VALUES (?, ?, ?, ?, ?, ?)")
-      .run(row.id, row.thread_id, row.n, row.opened_at, row.closed_at, row.carry_over);
-    return toEpisode(row);
+    const n = ((this.get("SELECT max(n) AS n FROM episodes WHERE thread_id = ?", threadId)?.n as number | null) ?? 0) + 1;
+    const episode: Episode = { id: "ep_" + ulid(), threadId, n, openedAt: now(), closedAt: null, carryOver };
+    this.run("INSERT INTO episodes (id, thread_id, n, opened_at, carry_over) VALUES (?, ?, ?, ?, ?)", episode.id, threadId, n, episode.openedAt, carryOver);
+    return episode;
   }
 
-  private tx<T>(fn: () => T): T {
+  tx<T>(fn: () => T): T {
     if (this.depth > 0) return fn();
     this.db.exec("BEGIN");
     this.depth = 1;
