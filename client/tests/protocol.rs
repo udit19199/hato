@@ -53,6 +53,22 @@ fn messages_parse_from_the_wire_shape() {
 }
 
 #[test]
+fn fields_the_ui_never_reads_cannot_fail_a_snapshot() {
+    let wire = json!({
+        "bots": [{"id": "scout", "description": "Finds things."}],
+        "threads": [{"id": "t1", "kind": "council", "title": "Trip", "audience": "everyone", "mode": "auto", "members": ["scout"],
+            "parentThreadId": 7, "routineId": false, "lastSeq": 2, "lastActivityAt": "2026-12-04T09:00:00Z", "createdAt": null}],
+        "routines": [],
+        "asks": [{"id": "a1", "threadId": "t1", "bot": "scout", "tool": "ls", "toolKind": "someday"}],
+        "running": []
+    });
+    let snapshot: Snapshot = serde_json::from_value(wire).expect("parses");
+    assert_eq!(snapshot.asks[0].input, Value::Null);
+    let message = json!({"id": 1, "threadId": "t1", "seq": 3, "episodeId": null, "author": {"kind": "user"}, "kind": "chat", "text": "Hi", "createdAt": "x"});
+    assert!(serde_json::from_value::<Message>(message).is_ok());
+}
+
+#[test]
 fn responses_carry_a_result_or_an_error() {
     let ok: Response = serde_json::from_value(json!({"id": 1, "ok": true, "result": null})).expect("parses");
     assert_eq!((ok.ok, ok.result), (true, Value::Null));
@@ -65,20 +81,21 @@ fn events_parse_and_unknown_ones_are_ignored() {
     let line = r#"{"event":{"type":"tool","threadId":"t1","bot":"scout","run":4,"name":"read","ms":120,"isError":false,"new":1}}"#;
     let parsed: EventLine = serde_json::from_str(line).expect("parses");
     assert_eq!(parsed.event, Event::Tool { thread_id: "t1".into(), bot: "scout".into(), run: 4, name: "read".into(), ms: 120.0, is_error: false });
-    let unknown: EventLine = serde_json::from_str(r#"{"event":{"type":"weather","threadId":"t1","sky":"grey"}}"#).expect("parses");
-    assert_eq!(unknown.event, Event::Unknown);
+    assert!(serde_json::from_str::<EventLine>(r#"{"event":{"type":"weather","threadId":"t1","sky":"grey"}}"#).is_err());
+    let routines: EventLine = serde_json::from_str(r#"{"event":{"type":"routines","threadId":"","routines":[{"id":"r1","description":"d","enabled":true}]}}"#).expect("parses");
+    assert!(matches!(routines.event, Event::Routines { routines } if routines.len() == 1));
     let deleted: EventLine = serde_json::from_str(r#"{"event":{"type":"thread","threadId":"t1"}}"#).expect("parses");
     assert_eq!(deleted.event, Event::Thread { thread_id: "t1".into(), thread: None });
     let end: EventLine = serde_json::from_str(r#"{"event":{"type":"run_end","threadId":"t1","bot":"scout","run":4}}"#).expect("parses");
     assert_eq!(end.event, Event::RunEnd { thread_id: "t1".into(), bot: "scout".into(), run: 4, error: None });
     let lean: EventLine = serde_json::from_str(r#"{"event":{"type":"tool","threadId":"t1","bot":"scout","run":4,"name":"read"}}"#).expect("parses");
     assert_eq!(lean.event, Event::Tool { thread_id: "t1".into(), bot: "scout".into(), run: 4, name: "read".into(), ms: 0.0, is_error: false });
-    let ask = r#"{"event":{"type":"ask","threadId":"t1","bot":"scout","run":-1,"id":"a1","tool":"ls","input":{},"toolKind":"read"}}"#;
-    assert!(matches!(serde_json::from_str::<EventLine>(ask).map(|l| l.event), Ok(Event::Ask { .. })));
+    let ask = r#"{"event":{"type":"ask","threadId":"t1","bot":"scout","run":-1,"id":"a1","tool":"ls","toolKind":"later"}}"#;
+    assert!(matches!(serde_json::from_str::<EventLine>(ask).map(|l| l.event), Ok(Event::Ask { input: Value::Null, .. })));
     for event in [
         Event::Message { message: hato::snapshot::chat().model.messages("t1")[1].clone() },
         Event::Bots { bots: hato::snapshot::chat().model.bots },
-        Event::Ask { thread_id: "t1".into(), bot: "scout".into(), id: "a1".into(), tool: "send_mail".into(), input: json!({"to": "x"}), tool_kind: hato::protocol::ToolKind::Act },
+        Event::Ask { thread_id: "t1".into(), bot: "scout".into(), id: "a1".into(), tool: "send_mail".into(), input: json!({"to": "x"}) },
     ] {
         round_trip(&EventLine { event });
     }

@@ -67,7 +67,7 @@ pub fn card(s: &App, ask: &Ask, t: &Theme) -> El {
     let denying = s.denying.as_deref() == Some(ask.id.as_str());
     col()
         .key(format!("ask/{}", ask.id))
-        .role("group")
+        .role("alert")
         .label(format!("{} asks to use {}", ask.bot, ask.tool))
         .w_full()
         .padding(14.0)

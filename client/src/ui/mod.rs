@@ -16,11 +16,11 @@ use crate::model::Model;
 use crate::protocol::{Command, Created, Decision, Event, Message, Mode, Thread};
 use theme::Theme;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Link {
     Connecting,
     Up,
-    Down,
+    Down(String),
 }
 
 #[derive(Clone)]
@@ -39,19 +39,17 @@ impl Client {
         self.conn.clone().watch(move |feed| handle.update(move |s, tx| s.feed(feed, tx)));
     }
 
-    fn call<T: DeserializeOwned + Send + 'static>(&self, command: Command, done: impl FnOnce(&mut App, T, &mut Tx) + Send + 'static) {
+    fn call<T: DeserializeOwned + Send + 'static>(&self, command: Command, done: impl FnOnce(&mut App, Result<T, String>, &mut Tx) + Send + 'static) {
         let (conn, handle) = (self.conn.clone(), self.handle.clone());
         std::thread::spawn(move || {
             let result = conn.request::<T>(command);
-            handle.update(move |s, tx| match result {
-                Ok(value) => done(s, value, tx),
-                Err(error) => {
-                s.loading_older = false;
-                s.notice = Some(error);
-            }
-            });
+            handle.update(move |s, tx| done(s, result, tx));
         });
     }
+}
+
+fn settled(s: &mut App, result: Result<(), String>, _: &mut Tx) {
+    s.reply(result);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -71,6 +69,7 @@ pub struct App {
     pub denying: Option<String>,
     pub deny_note: TextEdit,
     pub loading_older: bool,
+    pub sending: bool,
     pub draft: TextEdit,
     pub notice: Option<String>,
     pub client: Option<Client>,
@@ -88,32 +87,75 @@ impl App {
             denying: None,
             deny_note: TextEdit::new(""),
             loading_older: false,
+            sending: false,
             draft: TextEdit::new(""),
             notice: None,
             client,
         }
     }
 
-    fn feed(&mut self, feed: Feed, tx: &mut Tx) {
+    pub fn reply<T>(&mut self, result: Result<T, String>) -> Option<T> {
+        match result {
+            Ok(value) => {
+                self.notice = None;
+                Some(value)
+            }
+            Err(error) => {
+                self.notice = Some(error);
+                None
+            }
+        }
+    }
+
+    pub fn feed(&mut self, feed: Feed, tx: &mut Tx) {
         match feed {
             Feed::Up(snapshot) => {
                 self.model.load(snapshot);
                 self.link = Link::Up;
                 self.notice = None;
-                let keep = self.selected.clone().filter(|id| self.model.thread(id).is_some());
-                let first = self.model.threads_by_activity().first().map(|t| t.id.clone());
-                if let Some(id) = keep.or(first) {
-                    self.select(id, tx);
+                self.selected = self.selected.take().filter(|id| self.model.thread(id).is_some());
+                match self.selected.clone() {
+                    Some(id) => self.fetch_history(id, false),
+                    None if self.picking.is_none() && !self.routines => {
+                        if let Some(first) = self.model.threads_by_activity().first().map(|t| t.id.clone()) {
+                            self.select(first, tx);
+                        }
+                    }
+                    None => {}
                 }
             }
             Feed::Event(event) => {
+                if let Event::Ask { thread_id, id, .. } = &event
+                    && self.selected.as_ref() == Some(thread_id)
+                    && !self.model.asks.iter().any(|a| &a.id == id)
+                {
+                    tx.focus_when_shown(format!("ask/{id}/allow"), true);
+                }
                 let gone = matches!(&event, Event::Thread { thread_id, thread: None } if self.selected.as_ref() == Some(thread_id));
                 self.model.apply(event);
                 if gone {
                     self.selected = None;
+                    self.strip = Strip::Closed;
                 }
             }
-            Feed::Down => self.link = Link::Down,
+            Feed::Down(reason) => {
+                self.model.lost();
+                self.link = Link::Down(reason);
+            }
+        }
+    }
+
+    fn fetch_history(&self, id: String, scroll: bool) {
+        if let Some(client) = &self.client {
+            let command = Command::History { thread_id: id.clone(), before_seq: None, limit: None };
+            client.call(command, move |s: &mut App, result: Result<Vec<Message>, String>, tx: &mut Tx| {
+                if let Some(page) = s.reply(result) {
+                    s.model.history(&id, page);
+                    if scroll {
+                        tx.scroll_to_bottom("messages");
+                    }
+                }
+            });
         }
     }
 
@@ -124,13 +166,7 @@ impl App {
         self.denying = None;
         self.loading_older = false;
         self.selected = Some(id.clone());
-        if let Some(client) = &self.client {
-            let command = Command::History { thread_id: id.clone(), before_seq: None, limit: None };
-            client.call(command, move |s: &mut App, history: Vec<Message>, tx: &mut Tx| {
-                s.model.history(history);
-                tx.scroll_to_bottom("messages");
-            });
-        }
+        self.fetch_history(id, true);
         tx.scroll_to_bottom("messages");
     }
 
@@ -155,9 +191,10 @@ impl App {
         }
     }
 
-    pub fn open_routines(&mut self) {
+    pub fn open_routines(&mut self, tx: &mut Tx) {
         self.picking = None;
         self.routines = true;
+        tx.focus("routines/back", true);
     }
 
     pub fn close_routines(&mut self) {
@@ -168,19 +205,27 @@ impl App {
         let Some(enabled) = self.model.routines.iter().find(|r| r.id == routine_id).map(|r| !r.enabled) else { return };
         let id = routine_id.to_string();
         if let Some(client) = &self.client {
-            client.call(Command::Routine { routine_id: id.clone(), enabled }, move |s: &mut App, (): (), _: &mut Tx| s.model.set_routine(&id, enabled));
+            client.call(Command::Routine { routine_id: id.clone(), enabled }, move |s: &mut App, result: Result<(), String>, _: &mut Tx| {
+                if s.reply(result).is_some() {
+                    s.model.set_routine(&id, enabled);
+                }
+            });
         }
     }
 
     pub fn run_routine(&mut self, routine_id: &str) {
         if let Some(client) = &self.client {
-            client.call(Command::RoutineRun { routine_id: routine_id.to_string() }, |_: &mut App, (): (), _: &mut Tx| {});
+            client.call(Command::RoutineRun { routine_id: routine_id.to_string() }, settled);
         }
     }
 
     fn update_thread(&self, command: Command) {
         if let Some(client) = &self.client {
-            client.call(command, |s: &mut App, thread: Thread, _: &mut Tx| s.model.upsert_thread(thread));
+            client.call(command, |s: &mut App, result: Result<Thread, String>, _: &mut Tx| {
+                if let Some(thread) = s.reply(result) {
+                    s.model.upsert_thread(thread);
+                }
+            });
         }
     }
 
@@ -190,8 +235,13 @@ impl App {
         }
     }
 
-    pub fn show_strip(&mut self, strip: Strip) {
+    pub fn show_strip(&mut self, strip: Strip, tx: &mut Tx) {
         self.strip = if self.strip == strip { Strip::Closed } else { strip };
+        match self.strip {
+            Strip::Closed => {}
+            Strip::ConfirmDelete => tx.focus("confirm-delete", true),
+            Strip::Members => tx.focus("members-strip", true),
+        }
     }
 
     pub fn toggle_member(&mut self, bot: &str) {
@@ -207,7 +257,7 @@ impl App {
         let Some(thread_id) = self.selected.take() else { return };
         self.model.remove_thread(&thread_id);
         if let Some(client) = &self.client {
-            client.call(Command::Delete { thread_id }, |_: &mut App, (): (), _: &mut Tx| {});
+            client.call(Command::Delete { thread_id }, settled);
         }
     }
 
@@ -217,7 +267,7 @@ impl App {
         self.deny_note.clear();
         self.model.answered(ask_id);
         if let Some(client) = &self.client {
-            client.call(Command::Answer { ask_id: ask_id.to_string(), decision, note }, |_: &mut App, (): (), _: &mut Tx| {});
+            client.call(Command::Answer { ask_id: ask_id.to_string(), decision, note }, settled);
         }
     }
 
@@ -236,7 +286,11 @@ impl App {
         let Some(text) = self.model.last_user_text(&thread_id).map(str::to_string) else { return };
         self.model.errors.retain(|e| e.thread_id != thread_id);
         if let Some(client) = &self.client {
-            client.call(Command::Send { thread_id, text }, |s: &mut App, message: Message, _: &mut Tx| s.model.add_message(message));
+            client.call(Command::Send { thread_id, text }, |s: &mut App, result: Result<Message, String>, _: &mut Tx| {
+                if let Some(message) = s.reply(result) {
+                    s.model.receive(message);
+                }
+            });
         }
         tx.scroll_to_bottom("messages");
     }
@@ -249,11 +303,13 @@ impl App {
         }
         let Some(client) = self.client.clone() else { return };
         self.loading_older = true;
-        let command = Command::History { thread_id, before_seq: Some(first), limit: None };
-        client.call(command, move |s: &mut App, page: Vec<Message>, tx: &mut Tx| {
+        let command = Command::History { thread_id: thread_id.clone(), before_seq: Some(first), limit: None };
+        client.call(command, move |s: &mut App, result: Result<Vec<Message>, String>, tx: &mut Tx| {
             s.loading_older = false;
-            s.model.history(page);
-            tx.keep_on_screen(format!("message/{first}"));
+            if let Some(page) = s.reply(result) {
+                s.model.older(&thread_id, page);
+                tx.keep_on_screen(format!("message/{first}"));
+            }
         });
     }
 
@@ -262,7 +318,7 @@ impl App {
     }
 
     pub fn can_send(&self) -> bool {
-        let has_text = !self.draft.text.trim().is_empty();
+        let has_text = !self.sending && !self.draft.text.trim().is_empty();
         match (&self.picking, &self.selected) {
             (Some(picked), _) => has_text && !picked.is_empty(),
             (None, Some(_)) => has_text,
@@ -275,25 +331,38 @@ impl App {
             return;
         }
         let text = self.draft.text.trim().to_string();
-        self.draft.clear();
-        self.notice = None;
         let Some(client) = self.client.clone() else { return };
-        match (self.picking.take(), self.selected.clone()) {
-            (Some(bots), _) => client.call(Command::Create { bots, title: None, text }, |s: &mut App, created: Created, tx: &mut Tx| {
-                let id = created.thread.id.clone();
-                s.model.upsert_thread(created.thread);
-                s.model.add_message(created.message);
-                s.select(id, tx);
-            }),
-            (None, Some(thread_id)) => client.call(Command::Send { thread_id, text }, |s: &mut App, message: Message, _: &mut Tx| s.model.add_message(message)),
-            (None, None) => {}
+        match (self.picking.clone(), self.selected.clone()) {
+            (Some(bots), _) => client.call(Command::Create { bots, title: None, text }, |s: &mut App, result, tx: &mut Tx| s.created(result, tx)),
+            (None, Some(thread_id)) => client.call(Command::Send { thread_id, text }, |s: &mut App, result, _: &mut Tx| s.sent(result)),
+            (None, None) => return,
         }
+        self.sending = true;
         tx.scroll_to_bottom("messages");
+    }
+
+    pub fn sent(&mut self, result: Result<Message, String>) {
+        self.sending = false;
+        if let Some(message) = self.reply(result) {
+            self.draft.clear();
+            self.model.receive(message);
+        }
+    }
+
+    pub fn created(&mut self, result: Result<Created, String>, tx: &mut Tx) {
+        self.sending = false;
+        if let Some(created) = self.reply(result) {
+            self.draft.clear();
+            let id = created.thread.id.clone();
+            self.model.upsert_thread(created.thread);
+            self.model.receive(created.message);
+            self.select(id, tx);
+        }
     }
 
     pub fn stop(&mut self) {
         if let (Some(client), Some(thread_id)) = (&self.client, self.selected.clone()) {
-            client.call(Command::Stop { thread_id }, |_: &mut App, (): (), _: &mut Tx| {});
+            client.call(Command::Stop { thread_id }, settled);
         }
     }
 }
@@ -304,24 +373,25 @@ pub fn on_key(s: &mut App, key: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if key.is_command('r') {
-        s.open_routines();
+        s.open_routines(tx);
         return true;
     }
     false
 }
 
-fn banner(t: &Theme) -> El {
+fn banner(reason: &str, t: &Theme) -> El {
     let c = &t.k.c.warning;
     row()
         .key("banner")
         .role("status")
-        .label("Core is not running")
+        .label(reason.to_string())
         .w_full()
-        .h(32.0)
+        .min_h(32.0)
         .px(16.0)
+        .py(6.0)
         .center()
         .fill(c.bg)
-        .child(text("Core is not running").font(t.meta).color(c.fg))
+        .child(text(reason.to_string()).font(t.meta).color(c.fg).wrap().a11y_hidden())
 }
 
 fn placeholder(t: &Theme, line: &str, action: Option<El>) -> El {
@@ -357,6 +427,10 @@ fn main_pane(s: &App, t: &Theme) -> El {
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let t = theme::theme(cx.system_dark());
+    let down = match &s.link {
+        Link::Down(reason) => Some(banner(reason, &t)),
+        Link::Connecting | Link::Up => None,
+    };
     let main = col()
         .key("main")
         .grow(1.0)
@@ -365,7 +439,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .h_full()
         .min_h(0.0)
         .fill(t.page)
-        .children((s.link == Link::Down).then(|| banner(&t)))
+        .children(down)
         .child(main_pane(s, &t));
     row().key("root").w_full().h_full().fill(t.page).child(sidebar::view(s, &t)).child(main)
 }

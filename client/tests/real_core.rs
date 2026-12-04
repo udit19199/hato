@@ -4,9 +4,9 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use hato::conn::{Conn, Feed};
+use hato::conn::{Conn, Feed, REPLY_TIMEOUT};
 use hato::model::Model;
-use hato::protocol::{Author, Command, Created, Message, Mode, Routine, Snapshot, Thread, ThreadKind};
+use hato::protocol::{Author, Command, Created, Message, Mode, Routine, Thread};
 
 struct Core {
     child: Child,
@@ -66,7 +66,7 @@ fn pump(feeds: &Receiver<Feed>, model: &mut Model, done: impl Fn(&Model) -> bool
         match feeds.recv_timeout(left) {
             Ok(Feed::Event(event)) => model.apply(event),
             Ok(Feed::Up(snapshot)) => model.load(snapshot),
-            Ok(Feed::Down) => panic!("the core went down"),
+            Ok(Feed::Down(reason)) => panic!("the core went down: {reason}"),
             Err(_) => panic!("timed out; model: {model:#?}"),
         }
     }
@@ -106,7 +106,7 @@ fn the_client_drives_the_real_core() {
         return;
     }
     let core = start(&core_dir);
-    let conn = Arc::new(Conn::new(&core.dir.join("state/control.sock")));
+    let conn = Arc::new(Conn::new(&core.dir.join("state/control.sock"), REPLY_TIMEOUT));
     let (tx, feeds) = channel();
     conn.clone().watch(move |feed| {
         let _ = tx.send(feed);
@@ -120,7 +120,7 @@ fn the_client_drives_the_real_core() {
     let direct: Created = conn.request(Command::Create { bots: vec!["alpha".into()], title: None, text: "hello".into() }).expect("create a chat");
     let direct_id = direct.thread.id.clone();
     model.upsert_thread(direct.thread);
-    model.add_message(direct.message);
+    model.receive(direct.message);
     pump(&feeds, &mut model, |m| m.messages(&direct_id).len() == 2 && !m.is_running(&direct_id));
     assert_eq!(said(&model, &direct_id), [pair("user", "hello"), pair("alpha", ALPHA)]);
 
@@ -129,7 +129,7 @@ fn the_client_drives_the_real_core() {
         .expect("create a group");
     let group_id = group.thread.id.clone();
     model.upsert_thread(group.thread);
-    model.add_message(group.message);
+    model.receive(group.message);
     pump(&feeds, &mut model, |m| m.messages(&group_id).len() >= 3 && !m.is_running(&group_id));
     assert_eq!(said(&model, &group_id), [pair("user", "@alpha hello"), pair("alpha", ALPHA), pair("beta", BETA)]);
     assert_eq!(model.thread(&group_id).map(|t| t.last_seq), Some(3));
@@ -139,11 +139,11 @@ fn the_client_drives_the_real_core() {
     assert_eq!(history, model.messages(&group_id));
     let older: Vec<Message> = conn.request(Command::History { thread_id: group_id.clone(), before_seq: Some(3), limit: Some(1) }).expect("older page");
     assert_eq!(older.iter().map(|m| m.seq).collect::<Vec<_>>(), [2]);
-    let mut paged = Model::default();
-    paged.history(history[2..].to_vec());
+    let mut paged = Model { threads: model.threads.clone(), ..Model::default() };
+    paged.history(&group_id, history[2..].to_vec());
     assert!(paged.has_older(&group_id));
-    paged.history(older);
-    paged.history(history[..1].to_vec());
+    paged.older(&group_id, older);
+    paged.older(&group_id, history[..1].to_vec());
     assert_eq!(paged.messages(&group_id), model.messages(&group_id));
     assert!(!paged.has_older(&group_id));
 
@@ -160,11 +160,10 @@ fn the_client_drives_the_real_core() {
     assert!(model.thread(&group_id).is_some());
 
     conn.request::<()>(Command::Routine { routine_id: "ping".into(), enabled: true }).expect("switch a routine on");
-    let snapshot: Snapshot = conn.request(Command::Snapshot).expect("snapshot");
-    assert!(snapshot.routines.iter().all(|r| r.enabled));
+    pump(&feeds, &mut model, |m| m.routines.iter().all(|r| r.enabled));
     conn.request::<()>(Command::RoutineRun { routine_id: "ping".into() }).expect("run a routine");
     pump(&feeds, &mut model, |m| {
-        m.threads.iter().any(|t| t.kind == ThreadKind::Routine && m.messages(&t.id).iter().any(|x| x.text == BETA) && !m.is_running(&t.id))
+        m.threads.iter().any(|t| t.title == "ping" && m.messages(&t.id).iter().any(|x| x.text == BETA) && !m.is_running(&t.id))
     });
 
     bot_file(&core.dir.join("workspace/.agents/bots"), "gamma", "third");

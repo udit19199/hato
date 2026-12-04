@@ -69,10 +69,24 @@ pub fn view(s: &App, t: &Theme) -> El {
                 .pb(24.0)
                 .gap(20.0)
                 .child(
-                    col()
-                        .gap(4.0)
-                        .child(text("Routines").font(t.heading).color(t.text))
-                        .child(text("Prompts the bots run on a schedule. Switch one off to pause it.").font(t.meta).color(t.muted)),
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(12.0)
+                        .child(
+                            col()
+                                .grow(1.0)
+                                .gap(4.0)
+                                .child(text("Routines").font(t.heading).color(t.text))
+                                .child(text("Prompts the bots run on a schedule. Switch one off to pause it.").font(t.meta).color(t.muted)),
+                        )
+                        .child(
+                            Button::new("Back")
+                                .variant(ButtonVariant::Ghost)
+                                .on_press(|s: &mut App| s.close_routines())
+                                .build(&t.k)
+                                .key("routines/back"),
+                        ),
                 )
                 .children((!routines.is_empty()).then(|| col().key("routines/list").w_full().gap(4.0).children(routines.iter().map(|r| item(r, t)))))
                 .children(empty),

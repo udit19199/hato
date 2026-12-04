@@ -6,7 +6,8 @@ use rune::{ElementInfo, Env, Runtime};
 use serde_json::json;
 
 use crate::model::{Run, RunError, ToolUse};
-use crate::protocol::{Ask, Audience, Author, Bot, Message, MessageKind, Mode, Routine, Snapshot, Thread, ThreadKind, ToolKind};
+use crate::conn::DOWN;
+use crate::protocol::{Ask, Author, Bot, Message, MessageKind, Mode, Routine, Snapshot, Thread};
 use crate::ui::{self, App, Link, Strip};
 
 const SIZE: (f32, f32) = (1100.0, 720.0);
@@ -22,25 +23,18 @@ fn bot(id: &str, description: &str) -> Bot {
 fn thread(id: &str, title: &str, members: &[&str], at: &str) -> Thread {
     Thread {
         id: id.into(),
-        kind: if members.len() > 1 { ThreadKind::Group } else { ThreadKind::Direct },
         title: title.into(),
-        audience: Audience::Private,
         mode: Mode::Supervised,
         members: members.iter().map(|m| m.to_string()).collect(),
-        parent_thread_id: None,
-        routine_id: None,
         last_seq: 4,
         last_activity_at: at.into(),
-        created_at: "2026-12-01T09:00:00Z".into(),
     }
 }
 
 fn said(thread_id: &str, seq: u64, author: Author, text: &str) -> Message {
     Message {
-        id: format!("{thread_id}-{seq}"),
         thread_id: thread_id.into(),
         seq,
-        episode_id: "e1".into(),
         author,
         kind: MessageKind::Chat,
         text: text.into(),
@@ -69,24 +63,27 @@ pub fn chat() -> App {
         ],
         ..Snapshot::default()
     });
-    s.model.history(vec![
-        said("t1", 1, Author::User, "Find me three quiet places to stay in Alfama for the second week of January."),
-        said(
-            "t1",
-            2,
-            scout(),
-            "Here are three that fit: Casa Amora, a small guesthouse on a side street near the cathedral; Memmo Alfama, with a terrace over the river; and Santiago de Alfama, in a restored palace. All three are on pedestrian lanes, so nights are quiet.",
-        ),
-        said("t1", 3, Author::User, "Which one is closest to a tram stop?"),
-        said("t1", 4, scout(), "Santiago de Alfama. The 28 tram stops at Largo das Portas do Sol, about two minutes on foot."),
-    ]);
+    s.model.history(
+        "t1",
+        vec![
+            said("t1", 1, Author::User, "Find me three quiet places to stay in Alfama for the second week of January."),
+            said(
+                "t1",
+                2,
+                scout(),
+                "Here are three that fit: Casa Amora, a small guesthouse on a side street near the cathedral; Memmo Alfama, with a terrace over the river; and Santiago de Alfama, in a restored palace. All three are on pedestrian lanes, so nights are quiet.",
+            ),
+            said("t1", 3, Author::User, "Which one is closest to a tram stop?"),
+            said("t1", 4, scout(), "Santiago de Alfama. The 28 tram stops at Largo das Portas do Sol, about two minutes on foot."),
+        ],
+    );
     s.selected = Some("t1".into());
     s
 }
 
 pub fn streaming() -> App {
     let mut s = chat();
-    s.model.add_message(said("t1", 5, Author::User, "Book the cheapest of the three for Jan 12 to 19, and check the cancellation terms."));
+    s.model.receive(said("t1", 5, Author::User, "Book the cheapest of the three for Jan 12 to 19, and check the cancellation terms."));
     s.model.runs.push(Run {
         thread_id: "t1".into(),
         bot: "scout".into(),
@@ -122,7 +119,6 @@ pub fn ask() -> App {
         bot: "scout".into(),
         tool: "write".into(),
         input: json!({"path": "trips/lisbon.md", "content": "Santiago de Alfama, Jan 12 to 19", "overwrite": false}),
-        tool_kind: ToolKind::Edit,
     });
     s
 }
@@ -150,21 +146,21 @@ pub fn older() -> App {
     let mut s = chat();
     let later = s.model.messages("t1")[2..].to_vec();
     s.model.messages.clear();
-    s.model.history(later);
+    s.model.history("t1", later);
     s
 }
 
 pub fn run_error() -> App {
     let mut s = chat();
-    s.model.add_message(said("t1", 5, Author::User, "Book the cheapest of the three for Jan 12 to 19."));
+    s.model.receive(said("t1", 5, Author::User, "Book the cheapest of the three for Jan 12 to 19."));
     s.model.errors.push(RunError { thread_id: "t1".into(), bot: "scout".into(), text: "The model provider refused the request: rate limit reached.".into() });
     s
 }
 
 pub fn markdown() -> App {
     let mut s = chat();
-    s.model.add_message(said("t1", 5, Author::User, "Give me the plan for the first day."));
-    s.model.add_message(said(
+    s.model.receive(said("t1", 5, Author::User, "Give me the plan for the first day."));
+    s.model.receive(said(
         "t1",
         6,
         scout(),
@@ -191,7 +187,7 @@ pub fn no_routines() -> App {
 
 pub fn down() -> App {
     let mut s = chat();
-    s.link = Link::Down;
+    s.link = Link::Down(DOWN.into());
     s
 }
 
@@ -239,7 +235,7 @@ pub fn write(dir: &Path) -> Result<(), String> {
         ("down", down),
         ("down-empty", || {
             let mut s = empty();
-            s.link = Link::Down;
+            s.link = Link::Down(DOWN.into());
             s
         }),
     ];

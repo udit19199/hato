@@ -1,16 +1,36 @@
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::Path;
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use hato::conn::{Conn, Feed};
+use hato::conn::{Conn, Feed, REPLY_TIMEOUT};
 use hato::model::Model;
 use hato::protocol::{Author, Command, Event, Message};
 use serde_json::{Value, json};
 
 type Listeners = Arc<Mutex<Vec<UnixStream>>>;
+
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new(name: &str) -> Dir {
+        let dir = std::env::temp_dir().join(format!("hato-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        Dir(dir)
+    }
+
+    fn socket(&self) -> PathBuf {
+        self.0.join("c.sock")
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 
 fn write(stream: &mut UnixStream, value: Value) {
     let mut line = value.to_string();
@@ -33,7 +53,7 @@ fn broadcast(listeners: &Listeners, events: &[Value]) {
     }
 }
 
-fn serve(stream: UnixStream, listeners: Listeners) {
+fn serve(stream: UnixStream, listeners: Listeners, snapshot: Value) {
     let mut out = stream.try_clone().expect("clone");
     for line in BufReader::new(stream).lines() {
         let Ok(line) = line else { return };
@@ -44,13 +64,8 @@ fn serve(stream: UnixStream, listeners: Listeners) {
                 write(&mut out, json!({"id": id, "ok": true, "result": null}));
                 listeners.lock().expect("lock").push(out.try_clone().expect("clone"));
             }
-            Some("snapshot") => write(
-                &mut out,
-                json!({"id": id, "ok": true, "result": {
-                    "bots": [{"id": "scout", "description": "Finds things."}],
-                    "threads": [thread_json()], "routines": [], "asks": [], "running": []
-                }}),
-            ),
+            Some("snapshot") => write(&mut out, json!({"id": id, "ok": true, "result": snapshot})),
+            Some("stop") => {}
             Some("send") => {
                 let sent = json!({"id": "m1", "threadId": "t1", "seq": 1, "episodeId": "e1", "author": {"kind": "user"},
                     "kind": "chat", "text": request["text"], "createdAt": "2026-12-04T09:01:00Z"});
@@ -77,16 +92,27 @@ fn serve(stream: UnixStream, listeners: Listeners) {
     }
 }
 
-fn start_core(path: &Path) {
-    let _ = std::fs::remove_file(path);
+fn start_core(path: &PathBuf, snapshot: Value) {
     let listener = UnixListener::bind(path).expect("bind fake core");
     let listeners: Listeners = Arc::default();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            let listeners = listeners.clone();
-            std::thread::spawn(move || serve(stream, listeners));
+            let (listeners, snapshot) = (listeners.clone(), snapshot.clone());
+            std::thread::spawn(move || serve(stream, listeners, snapshot));
         }
     });
+}
+
+fn good_snapshot() -> Value {
+    json!({"bots": [{"id": "scout", "description": "Finds things."}], "threads": [thread_json()], "routines": [], "asks": [], "running": []})
+}
+
+fn watch(conn: &Arc<Conn>) -> Receiver<Feed> {
+    let (tx, feeds) = channel();
+    conn.clone().watch(move |feed| {
+        let _ = tx.send(feed);
+    });
+    feeds
 }
 
 fn next(feeds: &Receiver<Feed>) -> Feed {
@@ -95,14 +121,10 @@ fn next(feeds: &Receiver<Feed>) -> Feed {
 
 #[test]
 fn connect_snapshot_send_and_stream_end_in_the_right_model() {
-    let path = Path::new("target/tmp/fake-core.sock");
-    std::fs::create_dir_all("target/tmp").expect("tmp dir");
-    start_core(path);
-    let conn = Arc::new(Conn::new(path));
-    let (tx, feeds) = channel();
-    conn.clone().watch(move |feed| {
-        let _ = tx.send(feed);
-    });
+    let dir = Dir::new("stream");
+    start_core(&dir.socket(), good_snapshot());
+    let conn = Arc::new(Conn::new(&dir.socket(), REPLY_TIMEOUT));
+    let feeds = watch(&conn);
 
     let mut model = Model::default();
     match next(&feeds) {
@@ -112,7 +134,7 @@ fn connect_snapshot_send_and_stream_end_in_the_right_model() {
     assert_eq!(model.thread("t1").map(|t| t.title.as_str()), Some("Trip"));
 
     let sent: Message = conn.request(Command::Send { thread_id: "t1".into(), text: "Hi".into() }).expect("send answers");
-    model.add_message(sent);
+    model.receive(sent);
     let mut saw_text = None;
     loop {
         match next(&feeds) {
@@ -132,9 +154,8 @@ fn connect_snapshot_send_and_stream_end_in_the_right_model() {
 
     assert_eq!(saw_text, Some(("Hello".to_string(), 1)));
     assert!(!model.is_running("t1"));
-    let messages: Vec<(Author, &str)> = model.messages("t1").iter().map(|m| (m.author.clone(), m.text.as_str())).collect();
-    assert_eq!(messages, vec![(Author::User, "Hi"), (Author::Bot { bot_id: "scout".into() }, "Hello")]);
-    assert_eq!(model.messages("t1")[0].id, "m1");
+    let messages: Vec<(Author, &str, u64)> = model.messages("t1").iter().map(|m| (m.author.clone(), m.text.as_str(), m.seq)).collect();
+    assert_eq!(messages, vec![(Author::User, "Hi", 1), (Author::Bot { bot_id: "scout".into() }, "Hello", 2)]);
 
     let refused = conn.request::<()>(Command::Delete { thread_id: "t1".into() });
     assert_eq!(refused, Err("Unknown command.".to_string()));
@@ -142,13 +163,33 @@ fn connect_snapshot_send_and_stream_end_in_the_right_model() {
 
 #[test]
 fn a_missing_core_reports_down_and_requests_fail_plainly() {
-    let path = Path::new("target/tmp/no-core.sock");
-    let _ = std::fs::remove_file(path);
-    let conn = Arc::new(Conn::new(path));
-    let (tx, feeds) = channel();
-    conn.clone().watch(move |feed| {
-        let _ = tx.send(feed);
-    });
-    assert!(matches!(next(&feeds), Feed::Down));
+    let dir = Dir::new("none");
+    let conn = Arc::new(Conn::new(&dir.socket(), REPLY_TIMEOUT));
+    let feeds = watch(&conn);
+    assert!(matches!(next(&feeds), Feed::Down(reason) if reason == "Core is not running."));
     assert_eq!(conn.request::<()>(Command::Stop { thread_id: "t1".into() }), Err("Core is not running.".to_string()));
+}
+
+#[test]
+fn an_unreadable_snapshot_reports_why() {
+    let dir = Dir::new("garbled");
+    start_core(&dir.socket(), json!({"bots": "none", "threads": [], "routines": [], "asks": [], "running": []}));
+    let conn = Arc::new(Conn::new(&dir.socket(), REPLY_TIMEOUT));
+    let feeds = watch(&conn);
+    match next(&feeds) {
+        Feed::Down(reason) => assert!(reason.starts_with("Core sent something this version cannot read: invalid type"), "{reason}"),
+        _ => panic!("a snapshot that does not parse is not shown as up"),
+    }
+}
+
+#[test]
+fn a_silent_core_fails_the_call_instead_of_blocking_the_next() {
+    let dir = Dir::new("silent");
+    start_core(&dir.socket(), good_snapshot());
+    let conn = Arc::new(Conn::new(&dir.socket(), Duration::from_millis(200)));
+    let began = Instant::now();
+    assert_eq!(conn.request::<()>(Command::Stop { thread_id: "t1".into() }), Err("The core did not reply within 200ms.".to_string()));
+    let snapshot: Result<Value, String> = conn.request(Command::Snapshot);
+    assert!(snapshot.is_ok());
+    assert!(began.elapsed() < Duration::from_secs(2));
 }

@@ -1,4 +1,5 @@
-use std::io::{BufRead, BufReader, Write};
+use std::convert::Infallible;
+use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -15,16 +16,18 @@ const BACKOFF: [Duration; 4] = [
     Duration::from_secs(2),
     Duration::from_secs(5),
 ];
-const DOWN: &str = "Core is not running.";
+pub const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
+pub const DOWN: &str = "Core is not running.";
 
 pub enum Feed {
     Up(Snapshot),
     Event(Event),
-    Down,
+    Down(String),
 }
 
 pub struct Conn {
     path: PathBuf,
+    timeout: Duration,
     commands: Mutex<Option<BufReader<UnixStream>>>,
     next_id: AtomicU64,
 }
@@ -52,7 +55,7 @@ fn read_response(reader: &mut BufReader<UnixStream>, id: u64) -> std::io::Result
     loop {
         line.clear();
         if reader.read_line(&mut line)? == 0 {
-            return Err(std::io::ErrorKind::UnexpectedEof.into());
+            return Err(ErrorKind::UnexpectedEof.into());
         }
         if let Ok(response) = serde_json::from_str::<Response>(&line)
             && response.id == id
@@ -62,15 +65,23 @@ fn read_response(reader: &mut BufReader<UnixStream>, id: u64) -> std::io::Result
     }
 }
 
+fn down(_: std::io::Error) -> String {
+    DOWN.to_string()
+}
+
 impl Conn {
-    pub fn new(path: &Path) -> Conn {
-        Conn { path: path.to_path_buf(), commands: Mutex::new(None), next_id: AtomicU64::new(1) }
+    pub fn new(path: &Path, timeout: Duration) -> Conn {
+        Conn { path: path.to_path_buf(), timeout, commands: Mutex::new(None), next_id: AtomicU64::new(1) }
     }
 
     fn exchange(&self, held: &mut Option<BufReader<UnixStream>>, request: &Request) -> std::io::Result<Response> {
         let mut reader = match held.take() {
             Some(reader) => reader,
-            None => BufReader::new(UnixStream::connect(&self.path)?),
+            None => {
+                let stream = UnixStream::connect(&self.path)?;
+                stream.set_read_timeout(Some(self.timeout))?;
+                BufReader::new(stream)
+            }
         };
         send_line(reader.get_mut(), request)?;
         let response = read_response(&mut reader, request.id)?;
@@ -81,32 +92,40 @@ impl Conn {
     pub fn request<T: DeserializeOwned>(&self, command: Command) -> Result<T, String> {
         let request = Request { id: self.next_id.fetch_add(1, Ordering::Relaxed), command };
         let mut held = self.commands.lock().map_err(|_| DOWN.to_string())?;
-        let response = self.exchange(&mut held, &request).map_err(|_| DOWN.to_string())?;
+        let response = self.exchange(&mut held, &request).map_err(|e| match e.kind() {
+            ErrorKind::WouldBlock | ErrorKind::TimedOut => format!("The core did not reply within {:?}.", self.timeout),
+            _ => DOWN.to_string(),
+        })?;
         if !response.ok {
             return Err(response.error.unwrap_or_else(|| "The core refused the request.".into()));
         }
-        serde_json::from_value(response.result).map_err(|e| format!("The core sent a reply this app cannot read: {e}."))
+        serde_json::from_value(response.result).map_err(|e| format!("Core sent something this version cannot read: {e}"))
     }
 
-    fn follow(&self, on: &mut impl FnMut(Feed)) -> std::io::Result<()> {
-        let mut stream = UnixStream::connect(&self.path)?;
+    fn follow(&self, on: &mut impl FnMut(Feed)) -> Result<Infallible, String> {
+        let mut stream = UnixStream::connect(&self.path).map_err(down)?;
         let request = Request { id: self.next_id.fetch_add(1, Ordering::Relaxed), command: Command::Events };
-        send_line(&mut stream, &request)?;
+        send_line(&mut stream, &request).map_err(down)?;
         let mut reader = BufReader::new(stream);
-        let response = read_response(&mut reader, request.id)?;
+        let response = read_response(&mut reader, request.id).map_err(down)?;
         if !response.ok {
-            return Err(std::io::Error::other(response.error.unwrap_or_default()));
+            return Err(response.error.unwrap_or_else(|| DOWN.to_string()));
         }
-        let snapshot = self.request(Command::Snapshot).map_err(std::io::Error::other)?;
-        on(Feed::Up(snapshot));
+        on(Feed::Up(self.request(Command::Snapshot)?));
         let mut line = String::new();
+        let mut warned = false;
         loop {
             line.clear();
-            if reader.read_line(&mut line)? == 0 {
-                return Ok(());
+            if reader.read_line(&mut line).map_err(down)? == 0 {
+                return Err(DOWN.to_string());
             }
-            if let Ok(EventLine { event }) = serde_json::from_str(&line) {
-                on(Feed::Event(event));
+            match serde_json::from_str::<EventLine>(&line) {
+                Ok(EventLine { event }) => on(Feed::Event(event)),
+                Err(error) if !warned => {
+                    warned = true;
+                    eprintln!("hato: skipping events this version cannot read; first: {error}: {}", line.trim_end());
+                }
+                Err(_) => {}
             }
         }
     }
@@ -115,11 +134,11 @@ impl Conn {
         std::thread::spawn(move || {
             let mut attempt = 0;
             loop {
-                let _ = self.follow(&mut |feed| {
+                let Err(reason) = self.follow(&mut |feed| {
                     attempt = 0;
                     on(feed)
                 });
-                on(Feed::Down);
+                on(Feed::Down(reason));
                 std::thread::sleep(BACKOFF[attempt.min(BACKOFF.len() - 1)]);
                 attempt += 1;
             }

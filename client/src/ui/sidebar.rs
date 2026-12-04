@@ -28,7 +28,7 @@ pub fn view(s: &App, t: &Theme) -> El {
         .subtitle(format!("{} on", s.model.routines.iter().filter(|r| r.enabled).count()))
         .height(46.0)
         .selected(s.routines)
-        .on_select(|s: &mut App, _: &mut Tx| s.open_routines())
+        .on_select(|s: &mut App, tx: &mut Tx| s.open_routines(tx))
         .build(&t.k)
         .key("routines-row");
     let mut sidebar = Sidebar::new().label("Chats").header(header).header_padding(0.0, 4.0).footer(routines);

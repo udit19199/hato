@@ -9,22 +9,6 @@ pub struct Bot {
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ThreadKind {
-    Direct,
-    Group,
-    Routine,
-    Task,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Audience {
-    Private,
-    Shared,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum Mode {
     Supervised,
     Auto,
@@ -35,16 +19,11 @@ pub enum Mode {
 #[serde(rename_all = "camelCase")]
 pub struct Thread {
     pub id: String,
-    pub kind: ThreadKind,
     pub title: String,
-    pub audience: Audience,
     pub mode: Mode,
     pub members: Vec<String>,
-    pub parent_thread_id: Option<String>,
-    pub routine_id: Option<String>,
     pub last_seq: u64,
     pub last_activity_at: String,
-    pub created_at: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -71,10 +50,8 @@ pub enum MessageKind {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Message {
-    pub id: String,
     pub thread_id: String,
     pub seq: u64,
-    pub episode_id: String,
     pub author: Author,
     pub kind: MessageKind,
     pub text: String,
@@ -88,14 +65,6 @@ pub struct Routine {
     pub enabled: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ToolKind {
-    Read,
-    Edit,
-    Act,
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Ask {
@@ -103,8 +72,8 @@ pub struct Ask {
     pub thread_id: String,
     pub bot: String,
     pub tool: String,
+    #[serde(default)]
     pub input: Value,
-    pub tool_kind: ToolKind,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -239,10 +208,16 @@ pub enum Event {
     #[serde(rename_all = "camelCase")]
     Idle { thread_id: String },
     #[serde(rename_all = "camelCase")]
-    Ask { thread_id: String, bot: String, id: String, tool: String, input: Value, tool_kind: ToolKind },
+    Ask {
+        thread_id: String,
+        bot: String,
+        id: String,
+        tool: String,
+        #[serde(default)]
+        input: Value,
+    },
     Bots { bots: Vec<Bot> },
-    #[serde(other)]
-    Unknown,
+    Routines { routines: Vec<Routine> },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

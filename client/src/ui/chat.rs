@@ -26,12 +26,12 @@ fn mode_control(thread: &Thread, t: &Theme) -> El {
 fn header(s: &App, thread: &Thread, t: &Theme) -> El {
     let members = small("Members", ButtonVariant::Ghost)
         .expanded(s.strip == Strip::Members)
-        .on_press(|s: &mut App| s.show_strip(Strip::Members))
+        .on_press_tx(|s: &mut App, tx: &mut Tx| s.show_strip(Strip::Members, tx))
         .build(&t.k)
         .key("members");
     let delete = small("Delete", ButtonVariant::Ghost)
         .expanded(s.strip == Strip::ConfirmDelete)
-        .on_press(|s: &mut App| s.show_strip(Strip::ConfirmDelete))
+        .on_press_tx(|s: &mut App, tx: &mut Tx| s.show_strip(Strip::ConfirmDelete, tx))
         .build(&t.k)
         .key("delete");
     row()
