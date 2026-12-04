@@ -38,6 +38,7 @@ mkdirSync(runsRoot, { recursive: true });
 const stateDir = argValue("--state");
 const workspaceDir = argValue("--workspace");
 const mailFile = argValue("--mail");
+if (stateDir) mkdirSync(stateDir, { recursive: true, mode: 0o700 });
 const store: Store | undefined = stateDir ? openStore(join(stateDir, "hato.db")) : undefined;
 const workspace: Workspace | undefined =
   stateDir && workspaceDir
