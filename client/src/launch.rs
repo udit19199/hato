@@ -126,6 +126,7 @@ impl Launch {
         let from = out.metadata().map_or(0, |m| m.len());
         let err = out.try_clone().map_err(|e| format!("Could not write {}: {e}", log.display()))?;
         let child = Command::new(node)
+            .arg("--max-semi-space-size=1")
             .arg(core.join("src/server.ts"))
             .current_dir(core)
             .stdin(Stdio::null())

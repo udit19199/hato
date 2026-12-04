@@ -116,7 +116,7 @@ final class CoreClient {
     process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
     let config = PiRPC.configDirectory
     process.arguments = [
-      "node", serverPath(), "--stdio",
+      "node", "--max-semi-space-size=1", serverPath(), "--stdio",
       "--models", config.appendingPathComponent("models.json").path,
       "--auth", config.appendingPathComponent("auth.json").path,
       "--sessions", config.appendingPathComponent("sessions", isDirectory: true).path,
