@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use hato::conn::{Conn, Feed};
 use hato::model::Model;
-use hato::protocol::{Author, Command, Created, Message, Mode, Thread};
+use hato::protocol::{Author, Command, Created, Message, Mode, Routine, Snapshot, Thread, ThreadKind};
 
 struct Core {
     child: Child,
@@ -33,6 +33,10 @@ fn start(core_dir: &Path) -> Core {
     std::fs::create_dir_all(&bots).expect("temp workspace");
     bot_file(&bots, "alpha", "first");
     bot_file(&bots, "beta", "second");
+    let routines = dir.join("workspace/.agents/hato/routines");
+    std::fs::create_dir_all(&routines).expect("routines folder");
+    let routine = "---\nname: ping\ndescription: Says hello.\nhato:\n  version: 1\n  bots: [beta]\n  schedule: { every_minutes: 60 }\n---\n\nSay hello.\n";
+    std::fs::write(routines.join("ping.md"), routine).expect("write routine");
     let path = |p: &str| dir.join(p).to_string_lossy().into_owned();
     let child = Process::new("node")
         .current_dir(core_dir)
@@ -111,6 +115,7 @@ fn the_client_drives_the_real_core() {
     pump(&feeds, &mut model, |m| !m.bots.is_empty());
     let bots: Vec<&str> = model.bots.iter().map(|b| b.id.as_str()).collect();
     assert_eq!(bots, ["alpha", "beta"]);
+    assert_eq!(model.routines, [Routine { id: "ping".into(), description: "Says hello.".into(), enabled: false }]);
 
     let direct: Created = conn.request(Command::Create { bots: vec!["alpha".into()], title: None, text: "hello".into() }).expect("create a chat");
     let direct_id = direct.thread.id.clone();
@@ -153,6 +158,14 @@ fn the_client_drives_the_real_core() {
     pump(&feeds, &mut model, |m| m.thread(&direct_id).is_none());
     assert!(model.messages(&direct_id).is_empty());
     assert!(model.thread(&group_id).is_some());
+
+    conn.request::<()>(Command::Routine { routine_id: "ping".into(), enabled: true }).expect("switch a routine on");
+    let snapshot: Snapshot = conn.request(Command::Snapshot).expect("snapshot");
+    assert!(snapshot.routines.iter().all(|r| r.enabled));
+    conn.request::<()>(Command::RoutineRun { routine_id: "ping".into() }).expect("run a routine");
+    pump(&feeds, &mut model, |m| {
+        m.threads.iter().any(|t| t.kind == ThreadKind::Routine && m.messages(&t.id).iter().any(|x| x.text == BETA) && !m.is_running(&t.id))
+    });
 
     bot_file(&core.dir.join("workspace/.agents/bots"), "gamma", "third");
     pump(&feeds, &mut model, |m| m.bots.iter().any(|b| b.id == "gamma"));

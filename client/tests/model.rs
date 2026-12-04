@@ -185,6 +185,15 @@ fn a_bots_event_replaces_the_bot_list() {
 }
 
 #[test]
+fn a_routine_switch_changes_only_that_routine() {
+    let mut m = snapshot::routines().model;
+    m.set_routine("renewals", true);
+    assert_eq!(m.routines.iter().map(|r| r.enabled).collect::<Vec<_>>(), [true, true]);
+    m.set_routine("morning-brief", false);
+    assert_eq!(m.routines.iter().map(|r| r.enabled).collect::<Vec<_>>(), [false, true]);
+}
+
+#[test]
 fn unknown_events_change_nothing() {
     let mut m = base();
     let before = m.clone();
