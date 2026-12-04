@@ -1,89 +1,115 @@
 # Hato
 
-Native macOS app for custom bots and persistent conversations. Every bot runs through pi RPC. Pi owns inference credentials and MCP authentication.
+Hato is an app for custom bots. A bot is a Markdown file. One Node process, the core, runs every bot, owns the bots, threads, memory, permissions and routines, and serves a local Unix socket. A client draws the app and talks to that socket; everything a client can do goes through the socket.
 
-## Build and run
+## Parts
 
-Requires macOS 27+, Xcode, Node 22.19+ in `/opt/homebrew/bin`, pi 1.2.0, and Relay running at `127.0.0.1:8317`. Install pi once:
+- `core/` — the Node process. It runs each bot as a pi session (`@earendil-works/pi-coding-agent`), loads bot files from a workspace, keeps threads and messages in a SQLite store, schedules routines, and serves the socket at `<state>/control.sock`. The socket commands are in `core/src/socket.ts`.
+- `client/` — the Rust client on the Rune UI framework, for Mac and Linux. Rune is pre-release, so `Cargo.toml` pins one revision of it.
+- `core/bin/hato.ts` — a command client for the same socket, for terminal use and scripts.
+- `hato/` and `hato.xcodeproj` — the earlier SwiftUI client for Mac. `client/` replaces it.
+- A workspace is the folder the core reads: `.agents/bots/<bot>.md`, `.agents/skills/<skill>/SKILL.md`, `.agents/mcp.json`, `.agents/hato/routines/<routine>.md`, `.agents/state/<bot>.md` and the `memory/` folder.
 
-```bash
-cd ~/Library/Application\ Support/Hato/pi/runtime && npm install @earendil-works/pi-coding-agent@1.2.0
+## Run the core from source
+
+Needs Node 22.19 or later and pi's agent files: `models.json` and `auth.json` with a provider signed in. The SwiftUI client keeps them in `~/Library/Application Support/Hato/pi/agent/`.
+
+```sh
+cd core
+npm ci
+mkdir -p "$HOME/Hato/.agents/bots"
+STATE="$(mktemp -d)"
+P="$HOME/Library/Application Support/Hato/pi/agent"
+node src/server.ts --state "$STATE" --workspace "$HOME/Hato" --model relay/claude-haiku-5-5 \
+  --models "$P/models.json" --auth "$P/auth.json" \
+  --sessions "$STATE/sessions" --runs "$STATE/runs"
 ```
 
-Pi reaches Relay through the `relay` provider in `pi/agent/models.json`; new bots default to `relay/claude-sonnet-5-5`.
+With `--model`, `--state` and a workspace, the core starts on its own: it loads the workspace's bot files, watches the folder for changes, and serves `<state>/control.sock`.
 
-1. Open `hato.xcodeproj`, select the `hato` scheme, and build and run.
-2. Open Settings in the main Hato window.
-3. Use the configured local Relay, or select a provider from Settings > Providers and use its supported sign-in method.
-4. Select a default model from the models pi reports.
-5. Create a bot conversation from Home or New Chat.
+## Run the client
 
-Setup does not require the user to operate pi or run terminal commands.
+```sh
+cd client
+cargo run -p hato -- --socket "<state>/control.sock"
+```
 
-## Notion
+Without `--socket` the client uses `$HATO_SOCKET`, then `~/Library/Application Support/Hato/control.sock`.
 
-In Settings > MCP servers, select Connect beside Notion. Hato calls pi's native `mcp add` and `mcp login` commands. Pi owns server configuration, OAuth, token refresh, discovery, and tool execution. Local agent sessions use enabled servers from `mcp.json`. Imported remote chats retain MCP restrictions. Calls that are not marked read-only require approval in Hato.
+The command client works the same way:
 
-Chat deletion is available in the conversation header and the sidebar context menu. It stops the conversation process and removes the chat from the saved list.
+```sh
+node core/bin/hato.ts --socket "<state>/control.sock" bots
+```
 
-## Credential ownership
+`hato` subcommands: `bots`, `threads [query]`, `read <thread>`, `search <query>`, `send <thread> <text> [--wait]`, `create <bot[,bot]> <text> [--title t] [--wait]`, `members <thread> [--add a,b] [--remove c]`, `mode <thread> <supervised|auto|full>`, `events`.
 
-Pi's configuration and credentials live in `~/Library/Application Support/Hato/pi/agent/`. Bot definitions and conversation snapshots contain no secrets. Bot definitions live in `bots/<bot-id>/definition.json`. Chats store only the selected bot ID, not its instructions or model. Loading an old chat moves its embedded definition into the store before saving the chat in the new format. All bot processes share that pi configuration. Child environments include only basic OS environment values and the pi directory, not ambient provider keys.
+## Write a bot file
 
-The local Relay provider uses pi’s `models.json` and reads its client key from `~/.relay/opencode-key` at request time. It does not copy the key into Hato’s credential store. The inference and Notion paths do not access Keychain. Earlier development credential copies are not imported, read, or removed by this runtime.
+One file per bot: `.agents/bots/<id>.md`. The file stem is the bot's id and must equal `name`. The top-level frontmatter uses the fields other agent tools also read (`name`, `description`, `model`); everything of Hato's own sits under one `hato:` key. The body is the bot's instructions, at most 8 KB.
 
-## Current scope
+| Field | Meaning |
+|---|---|
+| `name` | required, equal to the file stem |
+| `description` | one line, shown in the bot list |
+| `model` | `provider/id`; `inherit` or absent uses the core's model |
+| `hato.tools` | built-in tool names; absent gives pi's defaults, `[]` gives none |
+| `hato.mcp` | server name mapped to the tool names that bot may use from it |
+| `hato.model` | `provider/id` for this bot; wins over the top-level field |
+| `hato.thinking` | `off`, `minimal`, `low`, `medium`, `high` or `xhigh` |
+| `hato.max_mode` | highest access mode a thread with this bot can use: `supervised`, `auto` or `full` |
+| `hato.skills` | skill folder names under `.agents/skills/`, loaded for this bot |
+| `hato.mentions` | extra names that wake this bot |
 
-Existing bot definitions, pi conversations, provider authentication, model selection from pi’s catalog, native MCP setup, bot hand-offs, group chats, and Gmail and Mac Calendar tools. Bot creation and editing are not included. Memory, briefing, iMessage startup, and automatic login-item registration are removed from the active product flow.
+```markdown
+---
+name: mail
+description: Sorts mail and drafts replies.
+hato:
+  model: relay/claude-haiku-5-5
+  tools: [read, write]
+  mcp:
+    notion: [search]
+  skills: [mail-triage]
+  mentions: [inbox]
+---
 
-## Bot hand-offs
+You keep the inbox at zero. Archive newsletters, draft a reply for anything that
+needs one, and flag only what the owner alone can do.
+```
 
-Every bot has a `message_bot` tool and knows the other bots' names. When a bot calls it, Hato posts "Message from <bot>: …" into the target bot's newest chat (creating one if needed) and wakes that bot, like a DM between bots. A busy bot gets the message when its current reply ends. A chain of hand-offs stops after 4 hops.
+The body text above is the bot's instructions; write it for your own bot. A file with only `name` and `description` and a body is valid and takes all defaults.
 
-Run `bash scripts/check-bot-chats.sh` to check bot selection, persistence, and old-chat migration in an isolated application-support directory. Build and direct app inspection cover the native UI.
+## Checks
 
-## Official references
+```sh
+cd core
+npm run check && npm test
+node bench/faux-server.ts
+node bench/faux-handoff.ts
+cd ../client
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo run -p hato -- --snapshot target/verify
+```
 
-- [Pi provider authentication](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/providers.md)
-- [Pi credential SDK example](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/examples/sdk/09-api-keys-and-oauth.ts)
-- [Pi RPC](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc.md)
-- [Pi MCP](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md)
-- [Notion MCP](https://developers.notion.com/guides/mcp/overview)
+The two bench scripts run the real core and core logic against pi's offline scripted model, so they need no network and no key. The snapshot run renders the client's screens off-screen into PNGs and `tree.txt` under `target/verify`; open them to look at the UI.
 
-## Source layout
+The crew run uses real bots and a real model, and takes minutes. It needs the
+three bot files `luffy.md`, `nami.md` and `jinbei.md` in the workspace's
+`.agents/bots/`:
 
-- `Agents`: bot definitions and the saved bot store.
-- `Conversations`: chat records and persistence.
-- `Pi`: RPC process transport, running conversation sessions, provider/MCP settings, and `hato-pi.ts`.
-- `Views`: SwiftUI screens.
-- `App`: window and application lifecycle.
+```sh
+cd core && HATO_WORKSPACE="$HOME/Hato" node bench/crew.ts <evidence folder>
+```
 
-`hato-pi.ts` is a pi extension copied into the app bundle by Xcode. Pi loads it to expose its provider catalog and login prompts to the native UI, and to request approval for MCP tool calls. Pi still owns provider authentication and MCP execution.
+It prints PASS lines, the tokens sent and read from cache per turn, and the core's memory. Evidence lands in the folder given as the argument.
 
-## Group chats
+The order to run these in, and what each proves, is in the `verify-hato` skill under `.agents/skills/`.
 
-In New Chat, pick two to six bots to start a group chat. The first bot you pick leads. Pick one bot for a normal chat.
+## Not built yet
 
-- Write normally and the lead bot answers. Type `@Name` to have that bot answer instead. Mention several bots and they answer one after another, in the order you mentioned them. Only one bot answers at a time.
-- Each bot keeps its own pi history for the group. Before a bot answers, Hato gives it the group messages it has not seen since its last reply.
-- When a bot uses `message_bot` to reach another member, the request appears in the group as a line from the sending bot, and the other bot answers there. Hand-offs to bots outside the group still go to that bot's own chat. The 4-hop limit applies to both.
-- Older one-bot chats load and keep their history unchanged.
-
-## Mail and Calendar
-
-Bots read, send, and archive mail in one Gmail account and manage the Mac's calendars. No Google Cloud project is needed.
-
-- Mail: `hato-pi.ts` talks to Gmail over IMAP and SMTP with a Gmail app password.
-- Calendar: Hato uses the Mac's calendars through EventKit. A Google Calendar shows up there once the Google account is added to macOS.
-- `gmail_search`, `gmail_read`, and `calendar_list` run without asking. `gmail_send`, `gmail_draft`, `gmail_label` (archive, mark read, star, labels), `calendar_create`, `calendar_update`, and `calendar_delete` wait for your approval in the chat, which shows what will happen. Deny stops the call.
-- Limits: plain-text mail, no attachments, new events cannot invite people, and changes to a repeating event touch only its first occurrence.
-
-One-time setup:
-
-1. In your Google account, turn on 2-Step Verification, then create an app password at [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords).
-2. In Hato, open Settings > Mail and Calendar, enter your Gmail address and the app password, and select Save. Hato checks them with Gmail and saves them in `pi/agent/mail.json` with owner-only permissions.
-3. Add your Google account in System Settings > Internet Accounts with Calendars turned on, then select Allow access in Settings > Mail and Calendar.
-
-The app password does not expire. To revoke it, delete it at the same Google page.
-
-Run `bash scripts/check-mail.sh` to check the tools without a real account: a search without mail settings says so, a denied `gmail_send` is blocked, the calendar says it needs the app, `message_bot` still works, and Gmail rejects a fake app password.
+- Packaging: no installer or app bundle for the core and the Rust client.
+- A Linux run: the client targets Mac and Linux, and only the Mac build is checked.
+- Mail and calendar: removed from the core; a bot reaches them through MCP or a skill.
+- iMessage: a routine file can set `hato.notify: imessage`, and nothing delivers it.
