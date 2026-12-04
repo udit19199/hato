@@ -286,7 +286,7 @@ fn a_failed_set_shows_under_its_field_and_keeps_the_typed_text() {
     let mut rt = mount(snapshot::settings());
     rt.update(|s, _| {
         s.workspace = rune::TextEdit::new("/nowhere");
-        s.setting_saved(SettingKey::Workspace, Err("The folder \"/nowhere\" does not exist.".into()));
+        s.setting_saved(SettingKey::Workspace, "/nowhere", Err("The folder \"/nowhere\" does not exist.".into()));
     });
     rt.frame(1.0);
     assert_eq!(typed(&rt, "settings/workspace-group/error").as_deref(), Some("The folder \"/nowhere\" does not exist."));
@@ -295,10 +295,20 @@ fn a_failed_set_shows_under_its_field_and_keeps_the_typed_text() {
     assert!(rt.find("settings/memory-group/error").is_none());
     let mut fixed = snapshot::sample_settings("anthropic/claude-haiku-4-5");
     fixed.workspace = "/Users/sam/Work".into();
-    rt.update(move |s, _| s.setting_saved(SettingKey::Workspace, Ok(fixed)));
+    rt.update(move |s, _| {
+        s.workspace = rune::TextEdit::new("~/Work");
+        s.setting_saved(SettingKey::Workspace, "~/Work", Ok(fixed));
+    });
     rt.frame(2.0);
     assert!(rt.find("settings/workspace-group/error").is_none());
     assert_eq!(read(&mut rt, |s| (s.workspace.text.clone(), s.model.settings.as_ref().map(|x| x.workspace.clone()))), ("/Users/sam/Work".to_string(), Some("/Users/sam/Work".to_string())));
+    let mut late = snapshot::sample_settings("anthropic/claude-haiku-4-5");
+    late.workspace = "/Users/sam/Late".into();
+    rt.update(move |s, _| {
+        s.workspace = rune::TextEdit::new("/typed/since");
+        s.setting_saved(SettingKey::Workspace, "/Users/sam/Late", Ok(late));
+    });
+    assert_eq!(read(&mut rt, |s| s.workspace.text.clone()), "/typed/since");
 }
 
 #[test]
@@ -369,4 +379,16 @@ fn panels_take_focus_and_escape_closes_them() {
     assert_eq!(focused(&rt).as_deref(), Some("delete/cancel"));
     escape(&mut rt);
     assert_eq!(read(&mut rt, |s| s.strip), Strip::Closed);
+}
+
+#[test]
+fn new_chat_opened_before_the_bots_arrive_focuses_the_first_bot_once_they_do() {
+    let mut rt = rune::App::new(ui::spec()).headless_runtime((1100.0, 720.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.key(KeyEvent { key: Key::Command('n'), mods: rune::Mods { cmd: true, ..Default::default() } });
+    rt.frame(1.0);
+    assert!(rt.find("new-chat/cancel").is_some());
+    feed(&mut rt, Feed::Up(Snapshot { bots: snapshot::chat().model.bots, ..Snapshot::default() }));
+    rt.frame(2.0);
+    assert_eq!(focused(&rt).as_deref(), Some("bot/scout"));
 }

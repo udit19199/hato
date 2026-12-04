@@ -231,7 +231,7 @@ impl App {
         self.routines = false;
         self.settings = false;
         self.picking = Some(Vec::new());
-        tx.focus("new-chat/bots", true);
+        tx.focus_when_shown("new-chat/bots", true);
     }
 
     pub fn close_new_chat(&mut self) {
@@ -295,7 +295,10 @@ impl App {
         self.set(key, value);
     }
 
-    pub fn choose_model(&mut self, id: &str) {
+    pub fn choose_model(&mut self, id: &str, tx: &mut Tx) {
+        if !self.settings && self.model.needs_model() {
+            tx.focus("new-chat", true);
+        }
         self.set(SettingKey::Model, id.to_string());
     }
 
@@ -314,19 +317,20 @@ impl App {
 
     fn set(&mut self, key: SettingKey, value: String) {
         if let Some(client) = &self.client {
-            client.call(Command::Set { key, value }, move |s: &mut App, result, _: &mut Tx| s.setting_saved(key, result));
+            let sent = value.clone();
+            client.call(Command::Set { key, value }, move |s: &mut App, result, _: &mut Tx| s.setting_saved(key, &sent, result));
         }
     }
 
-    pub fn setting_saved(&mut self, key: SettingKey, result: Result<Settings, String>) {
+    pub fn setting_saved(&mut self, key: SettingKey, sent: &str, result: Result<Settings, String>) {
         match result {
             Ok(settings) => {
                 self.setting_error = None;
                 self.sync_fields(&settings);
                 match key {
-                    SettingKey::Workspace => self.workspace = TextEdit::new(settings.workspace.as_str()),
-                    SettingKey::Memory => self.memory = TextEdit::new(settings.memory.as_str()),
-                    SettingKey::Model => {}
+                    SettingKey::Workspace if self.workspace.text.trim() == sent => self.workspace = TextEdit::new(settings.workspace.as_str()),
+                    SettingKey::Memory if self.memory.text.trim() == sent => self.memory = TextEdit::new(settings.memory.as_str()),
+                    SettingKey::Workspace | SettingKey::Memory | SettingKey::Model => {}
                 }
                 self.model.settings = Some(settings);
             }

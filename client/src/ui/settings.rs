@@ -27,7 +27,7 @@ fn model_picker(s: &App, key: &str, settings: &Settings, t: &Theme, layer: &mut 
         .empty_message("No model matches.")
         .width(PICKER_WIDTH)
         .placement(Placement::BottomStart)
-        .on_choose(|s: &mut App, id: &str, _: &mut Tx| s.choose_model(id))
+        .on_choose(|s: &mut App, id: &str, tx: &mut Tx| s.choose_model(id, tx))
         .build(&t.k, layer)
 }
 

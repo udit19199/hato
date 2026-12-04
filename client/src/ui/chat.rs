@@ -203,7 +203,7 @@ pub fn view(s: &App, thread: &Thread, t: &Theme) -> El {
     let runs: Vec<&Run> = s.model.runs_in(&thread.id).collect();
     let errors: Vec<&RunError> = s.model.errors_in(&thread.id).collect();
     let asks: Vec<El> = s.model.asks_in(&thread.id).map(|a| ask::card(s, a, t)).collect();
-    let quiet = messages.is_empty() && runs.is_empty() && errors.is_empty() && asks.is_empty();
+    let quiet = thread.last_seq == 0 && messages.is_empty() && runs.is_empty() && errors.is_empty() && asks.is_empty();
     let mut items = col()
         .key("transcript")
         .role("log")
