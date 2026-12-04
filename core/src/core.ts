@@ -18,7 +18,7 @@ import type { Bot } from "./bots.ts";
 import { createTools } from "./tools.ts";
 import { contextSections, hatoRules, pathIsPrivate } from "./context.ts";
 import { controlTools } from "./control.ts";
-import type { Author, ControlEvent, ControlHost, Message, MessageKind, Store, ToolKind } from "./domain.ts";
+import type { Ask, AskAnswer, Author, ControlEvent, ControlHost, Message, MessageKind, RoutineHost, Store, ToolKind } from "./domain.ts";
 import { createMemoryWriter } from "./memory-writes.ts";
 import { capMode, decide, expandTilde, neverAllowed, refusedSummary, toolKind } from "./permissions.ts";
 import type { Routine } from "./routines.ts";
@@ -80,7 +80,7 @@ export const SESSION_IDLE_MS = 10 * 60_000;
 const AGENTS_FILE_CAP = 4096;
 
 export type Workspace = { dir: string; memoryDir: string; stateDir: string; timeZone: string };
-export type AskAnswer = { decision: "allow" | "allow_chat" | "deny"; note?: string };
+export type { AskAnswer } from "./domain.ts";
 
 const FILE_TOOLS = ["read", "write", "edit", "ls", "grep", "find"];
 
@@ -178,7 +178,7 @@ export class Core {
   readonly mcpExposure: "direct" | "codemode" | "hybrid";
   private readonly listeners = new Set<(event: ControlEvent) => void>();
   private readonly returns: PendingReturn[] = [];
-  private readonly asks = new Map<string, { thread: string; resolve: (answer: AskAnswer) => void }>();
+  private readonly asks = new Map<string, { ask: Ask; resolve: (answer: AskAnswer) => void }>();
   private readonly memoryWriter?: { wrote(file: string): Promise<{ committed: boolean; conflict?: string }> };
   private lastStored?: Message;
   private sweeper?: NodeJS.Timeout;
@@ -229,14 +229,28 @@ export class Core {
   private emit(e: CoreEvent): void {
     this.opts.onEvent?.(e);
     const { kind, thread, ...rest } = e;
-    for (const listener of this.listeners) listener({ type: kind, threadId: thread, ...rest });
+    const stored = kind === "thread" ? { thread: this.opts.store?.thread(thread) } : {};
+    for (const listener of this.listeners) listener({ type: kind, threadId: thread, ...rest, ...stored });
   }
 
-  controlHost(): ControlHost {
+  controlHost(routines: RoutineHost = { routines: () => [], setRoutine: () => {}, runRoutine: () => {} }): ControlHost {
     const store = this.opts.store;
     if (!store) throw new Error("the core has no store");
     return {
+      ...routines,
       store,
+      stop: (threadId) => this.stop(threadId),
+      remove: (threadId) => {
+        this.drop(threadId);
+        store.deleteThread(threadId);
+        this.emit({ kind: "thread", thread: threadId });
+      },
+      answer: (id, answer) => this.answer(id, answer),
+      asks: () => [...this.asks.values()].map((entry) => entry.ask),
+      running: () =>
+        [...this.threads.values()].flatMap((t) =>
+          [...t.bots].flatMap(([botId, st]) => (st.currentRun ? [{ threadId: t.id, botId, run: st.currentRun.index }] : [])),
+        ),
       bots: () => [...this.bots.values()].map((b) => ({ id: b.id, description: b.description })),
       send: (input) => this.send(store, input),
       subscribe: (listener) => {
@@ -276,9 +290,9 @@ export class Core {
     }
     let wake: string[] = [];
     if (input.wake !== false) {
-      const named = this.mentioned(stored.members, author, input.text);
+      wake = this.mentioned(stored.members, author, input.text);
       const lead = stored.members.find((id) => id !== author);
-      wake = named.length > 0 ? named : lead ? [lead] : [];
+      if (lead && this.mentioned([...this.bots.keys()], author, input.text).length === 0) wake = [lead];
     }
     this.emit({ kind: "thread", thread: stored.id });
     const seq = this.post(stored.id, author, input.text, { wake, kind: input.from ? "handoff" : "chat" });
@@ -305,6 +319,19 @@ export class Core {
         kind: "handoff_result",
       });
     }
+  }
+
+  private denyAsks(threadId: string, note: string, botId?: string): void {
+    for (const [id, entry] of this.asks) {
+      if (entry.ask.threadId === threadId && (!botId || entry.ask.bot === botId)) this.answer(id, { decision: "deny", note });
+    }
+  }
+
+  private halt(t: ThreadState, st: BotThreadState, botId: string, reason: string): void {
+    if (st.stopReason) return;
+    st.stopReason = reason;
+    this.denyAsks(t.id, reason, botId);
+    st.session?.abort().catch(() => {});
   }
 
   answer(id: string, answer: AskAnswer): void {
@@ -387,11 +414,9 @@ export class Core {
   stop(threadId: string): void {
     const t = this.threads.get(threadId);
     for (const st of t?.bots.values() ?? []) {
-      void st.session?.abort();
+      st.session?.abort().catch(() => {});
     }
-    for (const [id, ask] of this.asks) {
-      if (ask.thread === threadId) this.answer(id, { decision: "deny", note: "The run was stopped." });
-    }
+    this.denyAsks(threadId, "The run was stopped.");
   }
 
   // Dispose the thread's sessions and forget its state entirely.
@@ -405,9 +430,7 @@ export class Core {
     for (let i = this.returns.length - 1; i >= 0; i--) {
       if (this.returns[i]!.target === threadId) this.returns.splice(i, 1);
     }
-    for (const [id, ask] of this.asks) {
-      if (ask.thread === threadId) this.answer(id, { decision: "deny", note: "The chat was deleted." });
-    }
+    this.denyAsks(threadId, "The chat was deleted.");
   }
 
   // Append a message and wake the bots it addresses. Returns the message seq.
@@ -471,6 +494,7 @@ export class Core {
 
   private wake(t: ThreadState, botId: string): void {
     if (!this.bots.has(botId) || t.chain.runs >= CHAIN_RUN_LIMIT) return;
+    t.chain.runs++;
     const st = this.botState(t, botId);
     // A wake during a run asks for exactly one more run when the current one
     // ends; its prompt is every thread message the bot has not seen yet, so
@@ -579,11 +603,7 @@ export class Core {
     st.guardAbort = false;
     st.refused = [];
     st.stopReason = undefined;
-    t.chain.runs++;
-    const timer = setTimeout(() => {
-      st.stopReason = "Stopped after 15 minutes";
-      void session.abort();
-    }, RUN_TIME_LIMIT_MS);
+    const timer = setTimeout(() => this.halt(t, st, botId, "Stopped after 15 minutes"), RUN_TIME_LIMIT_MS);
     try {
       await session.prompt(prompt);
     } catch (err) {
@@ -743,10 +763,10 @@ export class Core {
           st.refused.push({ tool: ev.toolName, label: JSON.stringify(ev.input).slice(0, 120) });
           return { block: true, reason: "Not allowed in this run." };
         }
-        const id = `ask_${++this.askCount}`;
+        const ask: Ask = { id: `ask_${++this.askCount}`, threadId: t.id, bot: botId, tool: ev.toolName, input: ev.input, toolKind: kind };
         const answer = await new Promise<AskAnswer>((resolve) => {
-          this.asks.set(id, { thread: t.id, resolve });
-          this.emit({ kind: "ask", thread: t.id, bot: botId, run: st.currentRun?.index ?? -1, id, tool: ev.toolName, input: ev.input, toolKind: kind });
+          this.asks.set(ask.id, { ask, resolve });
+          this.emit({ kind: "ask", thread: t.id, bot: botId, run: st.currentRun?.index ?? -1, id: ask.id, tool: ask.tool, input: ask.input, toolKind: kind });
         });
         if (answer.decision === "allow_chat") t.allowed.add(ev.toolName);
         if (answer.decision === "deny") return { block: true, reason: answer.note || "The user denied this call." };
@@ -893,10 +913,7 @@ export class Core {
         const rec: ToolCallMetrics = { name: ev.toolName, args: ev.args, at: Date.now() };
         st.toolOrder.set(ev.toolCallId, rec);
         run.tools.push(rec);
-        if (run.tools.length > RUN_TOOL_LIMIT && !st.stopReason) {
-          st.stopReason = `Stopped after ${RUN_TOOL_LIMIT} tool calls`;
-          void session.abort();
-        }
+        if (run.tools.length >= RUN_TOOL_LIMIT) this.halt(t, st, botId, `Stopped after ${RUN_TOOL_LIMIT} tool calls`);
       } else if (ev.type === "tool_execution_end") {
         const rec = st.toolOrder.get(ev.toolCallId);
         if (rec) {
@@ -943,7 +960,7 @@ export class Core {
         }
         if (st.badTurns >= 3 && !st.guardAbort) {
           st.guardAbort = true;
-          void session.abort();
+          session.abort().catch(() => {});
         }
         const msg = ev.message;
         if (msg.role === "assistant") {

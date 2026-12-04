@@ -89,10 +89,27 @@ export interface Store {
 
 export type BotInfo = { id: string; description: string };
 
+export type Ask = { id: string; threadId: string; bot: string; tool: string; input: unknown; toolKind: ToolKind };
+
+export type AskAnswer = { decision: "allow" | "allow_chat" | "deny"; note?: string };
+
+export type RoutineInfo = { id: string; description: string; enabled: boolean };
+
+export type RoutineHost = {
+  routines(): RoutineInfo[];
+  setRoutine(id: string, enabled: boolean): void;
+  runRoutine(id: string): void;
+};
+
 export type ControlEvent = { type: string; threadId: string; [field: string]: unknown };
 
-export interface ControlHost {
+export interface ControlHost extends RoutineHost {
   store: Store;
+  stop(threadId: string): void;
+  remove(threadId: string): void;
+  answer(id: string, answer: AskAnswer): void;
+  asks(): Ask[];
+  running(): { threadId: string; botId: string; run: number }[];
   bots(): BotInfo[];
   send(input: {
     threadId: string;

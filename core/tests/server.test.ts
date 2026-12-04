@@ -120,3 +120,33 @@ test("the server keeps threads in the store, serves the socket and runs a routin
   assert.match(hato("read", "T1"), /beta done/);
   await server.stop();
 });
+
+test("the core starts by itself from a workspace and a model", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "hato-standalone-"));
+  const bots = join(dir, "workspace", ".agents", "bots");
+  mkdirSync(bots, { recursive: true });
+  writeFileSync(join(bots, "alpha.md"), "---\nname: alpha\ndescription: first\n---\n\nYou are alpha.\n");
+  const socket = join(dir, "state", "control.sock");
+  const child = spawn(
+    "node",
+    [
+      "src/server.ts", "--models", join(dir, "models.json"), "--auth", join(dir, "auth.json"),
+      "--sessions", join(dir, "state", "sessions"), "--runs", join(dir, "state", "runs"),
+      "--state", join(dir, "state"), "--workspace", join(dir, "workspace"), "--model", "faux/m",
+    ],
+    { cwd: coreDir, env: { ...process.env, HATO_SERVER_FAUX: "1" }, stdio: ["ignore", "ignore", "ignore"] },
+  );
+  t.after(() => child.kill());
+  const deadline = Date.now() + 15_000;
+  while (!existsSync(socket)) {
+    assert.ok(Date.now() < deadline, "no socket");
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  const hato = (...args: string[]) =>
+    execFileSync("node", ["bin/hato.ts", "--socket", socket, ...args], { cwd: coreDir, encoding: "utf8", timeout: 20_000 });
+  assert.match(hato("bots"), /alpha/);
+  assert.match(hato("create", "alpha", "hello", "--wait"), /alpha here/);
+  child.kill("SIGTERM");
+  await new Promise((r) => child.on("exit", r));
+  assert.equal(existsSync(socket), false);
+});

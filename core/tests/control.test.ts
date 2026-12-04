@@ -195,6 +195,23 @@ class FakeHost implements ControlHost {
     return this.store.addMessage({ threadId: input.threadId, author: input.author, text: input.text });
   }
 
+  stopped: string[] = [];
+  stop(threadId: string): void {
+    this.stopped.push(threadId);
+  }
+  remove(threadId: string): void {
+    this.store.deleteThread(threadId);
+  }
+  answered: string[] = [];
+  answer(id: string): void {
+    this.answered.push(id);
+  }
+  asks = () => [];
+  running = () => [];
+  routines = () => [{ id: "sweep", description: "Sweep.", enabled: false }];
+  setRoutine(): void {}
+  runRoutine(): void {}
+
   subscribe(listener: (event: ControlEvent) => void): () => void {
     this.listeners.add(listener);
     return () => {
@@ -392,6 +409,13 @@ test("the socket serves threads, send, create, read and events over a 0600 file"
   t.after(() => client.close());
   const bots = await client.request({ cmd: "bots" });
   assert.equal(bots.ok, true);
+  const snapshot = await client.request({ cmd: "snapshot" });
+  assert.deepEqual(Object.keys(snapshot.result as object).sort(), ["asks", "bots", "routines", "running", "threads"]);
+  assert.equal((await client.request({ cmd: "stop", threadId: desk.id })).ok, true);
+  assert.deepEqual(host.stopped, [desk.id]);
+  assert.equal((await client.request({ cmd: "answer", askId: "ask_1", decision: "allow" })).ok, true);
+  assert.deepEqual(host.answered, ["ask_1"]);
+  assert.ok(Array.isArray((await client.request({ cmd: "history", threadId: desk.id })).result));
   assert.equal((bots.result as BotInfo[]).length, 3);
 
   const threads = await client.request({ cmd: "threads" });

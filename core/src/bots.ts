@@ -59,7 +59,7 @@ export function loadBot(path: string): Bot {
   if (typeof name !== "string" || name === "") fail("name", "missing");
   if (name !== basename(path).replace(/\.md$/, "")) fail("name", "must equal the file name");
   const hato = frontmatter.hato ?? {};
-  if (typeof hato !== "object") fail("hato", "expected a map");
+  if (typeof hato !== "object" || Array.isArray(hato)) fail("hato", "expected a map");
   const instructions = body.trim();
   if (Buffer.byteLength(instructions) > BODY_CAP) fail("body", "longer than 8 KB; move detail into a skill");
   if (hato.max_mode !== undefined && !MODES.includes(hato.max_mode as string)) {
@@ -69,12 +69,19 @@ export function loadBot(path: string): Bot {
     fail("hato.thinking", `expected one of ${THINKING.join(", ")}`);
   }
   const mcp = hato.mcp ?? {};
-  if (typeof mcp !== "object" || mcp === null || Object.values(mcp).some((tools) => !Array.isArray(tools))) {
+  if (
+    typeof mcp !== "object" ||
+    mcp === null ||
+    Array.isArray(mcp) ||
+    Object.values(mcp).some((tools) => !Array.isArray(tools) || tools.some((tool) => typeof tool !== "string"))
+  ) {
     fail("hato.mcp", "expected a map of server name to tool names");
   }
   if (hato.model !== undefined && (typeof hato.model !== "string" || !hato.model.includes("/"))) {
     fail("hato.model", 'expected "provider/model"');
   }
+  const skillNames = strings(hato.skills, "hato.skills", fail);
+  if (skillNames?.some((skill) => !/^[\w.-]+$/.test(skill) || skill.startsWith("."))) fail("hato.skills", "expected skill folder names");
   // A file with no hato: key takes defaults: pi's built-in tools, no MCP,
   // the core default model. "inherit" means the same as no model at all.
   const model =
@@ -89,7 +96,7 @@ export function loadBot(path: string): Bot {
     mcp: mcp as Record<string, string[]>,
     instructions,
     model,
-    skillNames: strings(hato.skills, "hato.skills", fail),
+    skillNames,
     maxMode: hato.max_mode as Mode | undefined,
     thinking: hato.thinking as Thinking | undefined,
     mentions: strings(hato.mentions, "hato.mentions", fail)?.map((mention) => mention.toLowerCase()),

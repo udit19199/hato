@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, unlinkSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname } from "node:path";
 import { createInterface } from "node:readline";
-import type { ControlEvent, ControlHost } from "./domain.ts";
+import type { AskAnswer, ControlEvent, ControlHost } from "./domain.ts";
 import {
   createThread,
   listBots,
@@ -16,6 +16,12 @@ import {
 
 type Request = {
   id?: number;
+  askId?: string;
+  routineId?: string;
+  beforeSeq?: number;
+  enabled?: boolean;
+  decision?: AskAnswer["decision"];
+  note?: string;
   cmd?: string;
   query?: string;
   threadId?: string;
@@ -33,6 +39,27 @@ function run(host: ControlHost, req: Request): unknown {
   switch (req.cmd) {
     case "bots":
       return listBots(host);
+    case "snapshot":
+      return { bots: listBots(host), threads: listThreads(host, {}), routines: host.routines(), asks: host.asks(), running: host.running() };
+    case "history":
+      return host.store.history(req.threadId ?? "", { beforeSeq: req.beforeSeq, limit: req.limit });
+    case "stop":
+      host.stop(req.threadId ?? "");
+      return null;
+    case "delete":
+      host.remove(req.threadId ?? "");
+      return null;
+    case "answer":
+      host.answer(req.askId ?? "", { decision: req.decision ?? "deny", note: req.note });
+      return null;
+    case "routines":
+      return host.routines();
+    case "routine":
+      host.setRoutine(req.routineId ?? "", req.enabled === true);
+      return null;
+    case "routine_run":
+      host.runRoutine(req.routineId ?? "");
+      return null;
     case "threads":
       return listThreads(host, { query: req.query });
     case "read":
