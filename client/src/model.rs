@@ -113,6 +113,12 @@ impl Model {
         self.asks.retain(|a| a.id != ask_id);
     }
 
+    pub fn set_routine(&mut self, routine_id: &str, enabled: bool) {
+        if let Some(routine) = self.routines.iter_mut().find(|r| r.id == routine_id) {
+            routine.enabled = enabled;
+        }
+    }
+
     pub fn history(&mut self, page: Vec<Message>) {
         for message in page {
             self.add_message(message);
