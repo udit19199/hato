@@ -73,3 +73,9 @@ test("code mode is on for every bot", async () => {
   }
   core.dispose();
 });
+
+test("an answer with an unknown decision is refused", async () => {
+  const core = await makeCore([bot("alpha")], plain);
+  assert.throws(() => core.answer("ask_1", { decision: "yes" as "allow" }), /Unknown decision/);
+  core.dispose();
+});

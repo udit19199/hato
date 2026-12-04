@@ -416,6 +416,7 @@ test("the socket serves threads, send, create, read and events over a 0600 file"
   assert.equal((await client.request({ cmd: "answer", askId: "ask_1", decision: "allow" })).ok, true);
   assert.deepEqual(host.answered, ["ask_1"]);
   assert.ok(Array.isArray((await client.request({ cmd: "history", threadId: desk.id })).result));
+  assert.match(String((await client.request({ cmd: "routine", routineId: "nope", enabled: true })).error), /Unknown routine/);
   assert.equal((bots.result as BotInfo[]).length, 3);
 
   const threads = await client.request({ cmd: "threads" });

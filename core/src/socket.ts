@@ -55,6 +55,7 @@ function run(host: ControlHost, req: Request): unknown {
     case "routines":
       return host.routines();
     case "routine":
+      if (!host.routines().some((routine) => routine.id === req.routineId)) throw new Error(`Unknown routine "${req.routineId}".`);
       host.setRoutine(req.routineId ?? "", req.enabled === true);
       return null;
     case "routine_run":
@@ -107,6 +108,10 @@ export function serveControl(host: ControlHost, socketPath: string): { close(): 
         req = JSON.parse(line) as Request;
       } catch {
         reply({ id: null, ok: false, error: "Invalid JSON." });
+        return;
+      }
+      if (typeof req !== "object" || req === null) {
+        reply({ id: null, ok: false, error: "Invalid request." });
         return;
       }
       let result: unknown;

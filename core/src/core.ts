@@ -106,6 +106,7 @@ type BotThreadState = {
   carried: boolean;
   lastUsed: number;
   stopReason?: string;
+  stale?: boolean;
 };
 
 type ThreadState = {
@@ -162,7 +163,6 @@ export type CoreOptions = {
   sessionDir?: (threadId: string, botId: string) => string;
   store?: Store;
   workspace?: Workspace;
-  extraTools?: (bot: Bot) => ToolDefinition[];
 };
 
 type PendingReturn = { target: string; from: { threadId: string; botId: string }; afterSeq: number; firstRun: number; wake: boolean };
@@ -249,7 +249,7 @@ export class Core {
       asks: () => [...this.asks.values()].map((entry) => entry.ask),
       running: () =>
         [...this.threads.values()].flatMap((t) =>
-          [...t.bots].flatMap(([botId, st]) => (st.currentRun ? [{ threadId: t.id, botId, run: st.currentRun.index }] : [])),
+          [...t.bots].flatMap(([botId, st]) => (st.phase === "running" && st.currentRun ? [{ threadId: t.id, botId, run: st.currentRun.index }] : [])),
         ),
       bots: () => [...this.bots.values()].map((b) => ({ id: b.id, description: b.description })),
       send: (input) => this.send(store, input),
@@ -335,6 +335,7 @@ export class Core {
   }
 
   answer(id: string, answer: AskAnswer): void {
+    if (!["allow", "allow_chat", "deny"].includes(answer.decision)) throw new Error(`Unknown decision "${String(answer.decision)}".`);
     const ask = this.asks.get(id);
     if (!ask) return;
     this.asks.delete(id);
@@ -346,6 +347,7 @@ export class Core {
     if (!this.bots.has(routine.lead)) return "failed";
     const members = [routine.lead, ...routine.bots.filter((id) => id !== routine.lead)];
     const existing = store.listThreads().find((x) => x.routineId === routine.id);
+    if (existing && this.threads.get(existing.id)?.busy) return "failed";
     const stored = existing ?? store.createThread({ kind: "routine", title: routine.id, members, routineId: routine.id, mode: routine.mode });
     store.setMembers(stored.id, members);
     store.setMode(stored.id, routine.mode);
@@ -402,10 +404,13 @@ export class Core {
     for (const t of this.threads.values()) {
       for (const id of dropped) {
         const st = t.bots.get(id);
-        if (st?.session) {
-          st.session.dispose();
-          t.bots.delete(id);
+        if (!st?.session) continue;
+        if (st.phase !== "idle") {
+          st.stale = true;
+          continue;
         }
+        st.session.dispose();
+        t.bots.delete(id);
       }
     }
   }
@@ -423,6 +428,7 @@ export class Core {
   drop(threadId: string): void {
     const t = this.threads.get(threadId);
     if (!t) return;
+    this.stop(threadId);
     for (const st of t.bots.values()) {
       st.session?.dispose();
     }
@@ -494,16 +500,17 @@ export class Core {
 
   private wake(t: ThreadState, botId: string): void {
     if (!this.bots.has(botId) || t.chain.runs >= CHAIN_RUN_LIMIT) return;
-    t.chain.runs++;
     const st = this.botState(t, botId);
     // A wake during a run asks for exactly one more run when the current one
     // ends; its prompt is every thread message the bot has not seen yet, so
     // hand-offs that arrive during a run batch into a single follow-up run.
     if (st.phase === "running") {
+      if (!st.pendingWake) t.chain.runs++;
       st.pendingWake = true;
       return;
     }
     if (st.phase === "scheduled") return; // the imminent run picks up everything posted so far
+    t.chain.runs++;
     st.phase = "scheduled";
     t.busy++;
     // Defer to a macrotask so hand-offs posted back to back in one model turn
@@ -563,6 +570,10 @@ export class Core {
     } finally {
       st.currentRun = undefined;
       st.phase = "idle";
+      if (st.stale && t.bots.get(botId) === st) {
+        st.session?.dispose();
+        t.bots.delete(botId);
+      }
       t.busy--;
       if (t.busy === 0) {
         this.settleReturns(t);
@@ -853,6 +864,7 @@ export class Core {
         if (t.hops >= HOP_LIMIT) {
           return `Hop limit reached (${HOP_LIMIT} hand-offs in this thread). Answer with what you have.`;
         }
+        if (this.threads.get(t.id) !== t) return "This chat was deleted.";
         t.hops++;
         this.post(t.id, botId, text, { noMentions: true, wake: [to] });
         return undefined;
@@ -863,10 +875,7 @@ export class Core {
         return n;
       },
     };
-    const added = [
-      ...(this.opts.store ? controlTools(this.controlHost(), { botId, threadId: t.id }) : []),
-      ...(this.opts.extraTools?.(bot) ?? []),
-    ];
+    const added = this.opts.store ? controlTools(this.controlHost(), { botId, threadId: t.id }) : [];
     const customTools = [...createTools(bot.tools ?? [], host), ...added];
 
     // Built-in tools pi activates by default; a bot keeps the ones it lists.
@@ -913,7 +922,7 @@ export class Core {
         const rec: ToolCallMetrics = { name: ev.toolName, args: ev.args, at: Date.now() };
         st.toolOrder.set(ev.toolCallId, rec);
         run.tools.push(rec);
-        if (run.tools.length >= RUN_TOOL_LIMIT) this.halt(t, st, botId, `Stopped after ${RUN_TOOL_LIMIT} tool calls`);
+        if (run.tools.length > RUN_TOOL_LIMIT) this.halt(t, st, botId, `Stopped after ${RUN_TOOL_LIMIT} tool calls`);
       } else if (ev.type === "tool_execution_end") {
         const rec = st.toolOrder.get(ev.toolCallId);
         if (rec) {

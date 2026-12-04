@@ -243,18 +243,19 @@ function handle(op: Record<string, unknown>): void {
       break;
     }
     case "bots": {
+      const previous = new Map(loadedBots);
       keyToName.clear();
       nameToKey.clear();
       loadedBots.clear();
       for (const raw of (op.bots as BotSpec[]) ?? []) {
         // One bad file drops that bot only; the others still load.
-        let bot: Bot;
+        let bot = previous.get(raw.key);
         try {
           bot = toBot(raw);
         } catch (err) {
           send({ ev: "error", message: err instanceof Error ? err.message : String(err) });
-          continue;
         }
+        if (!bot) continue;
         loadedBots.set(raw.key, bot);
         keyToName.set(raw.key, bot.id);
         nameToKey.set(bot.id, raw.key);
@@ -344,6 +345,10 @@ function shutdown(): never {
 const standaloneModel = argValue("--model");
 if (standaloneModel && workspaceDir) {
   const botsDir = join(workspaceDir, ".agents", "bots");
+  if (!stateDir || !existsSync(botsDir)) {
+    console.error(`standalone start needs --state and a bots folder at ${botsDir}`);
+    process.exit(1);
+  }
   const skillsDir = join(workspaceDir, ".agents", "skills");
   const loadBots = () =>
     handle({
