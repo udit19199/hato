@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 
 type WriteResult = { committed: boolean; conflict?: string };
@@ -17,13 +18,14 @@ async function writeOnce(memoryDir: string, file: string): Promise<WriteResult> 
   const root = await git(memoryDir, ["rev-parse", "--show-toplevel"]);
   if (!root.ok) return { committed: false };
   const repo = root.stdout.trim();
+  if (realpathSync(repo) !== realpathSync(memoryDir)) return { committed: false };
   const target = resolve(memoryDir, file);
 
   await git(repo, ["add", "--", target]);
   const staged = await git(repo, ["diff", "--cached", "--name-only", "--", target]);
   const rel = staged.stdout.trim();
   if (rel === "") return { committed: false };
-  const commit = await git(repo, ["commit", "-m", `memory: ${rel}`]);
+  const commit = await git(repo, ["commit", "-m", `memory: ${rel}`, "--", target]);
   if (!commit.ok) return { committed: false };
 
   const upstream = await git(repo, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]);
