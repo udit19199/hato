@@ -129,3 +129,23 @@ test("an answer with an unknown decision is refused", async (t) => {
   assert.throws(() => core.answer("ask_1", { decision: "yes" as "allow" }), /Unknown decision/);
   core.dispose();
 });
+
+test("a bot hands off only by starting a sentence with the mention", async (t) => {
+  const replies = new Map([
+    ["alpha", "The job is for @beta and @gamma, not for me."],
+    ["beta", "Done here. @gamma, @delta and @alpha please check.\n- @alpha one more thing"],
+  ]);
+  const core = await makeCore(t, [bot("alpha"), bot("beta"), bot("gamma"), bot("delta")], (ctx) => {
+    const system = JSON.stringify(ctx.messages.find((m) => m.role === "system"));
+    const who = [...replies.keys()].find((id) => system.includes(`You are ${id}.`));
+    return fauxAssistantMessage(fauxText(who ? replies.get(who)! : "ok"));
+  });
+  core.configureThread("t", { members: ["alpha", "beta", "gamma", "delta"] });
+  core.post("t", "user", "@alpha who does this?");
+  await core.idle("t");
+  assert.deepEqual(core.runs.map((r) => r.bot), ["alpha"]);
+  core.post("t", "user", "@beta go");
+  await core.idle("t");
+  assert.deepEqual(core.runs.map((r) => r.bot).sort(), ["alpha", "alpha", "beta", "delta", "gamma"]);
+  core.dispose();
+});

@@ -319,7 +319,13 @@ export class Core {
     return [...this.bots.values()].map((b) => ({ id: b.id, description: b.description }));
   }
 
-  private mentioned(pool: string[], author: string, text: string): string[] {
+  private mentioned(pool: string[], author: string, raw: string): string[] {
+    const text =
+      author === "user" || author === "system"
+        ? raw
+        : [...raw.matchAll(/(?:^|[.!?]\s+)(?:[-*>]\s+|\d+[.)]\s+)?((?:@[A-Za-z0-9_.-]+(?:\s*,\s*|\s+and\s+|\s+&\s+|\s+)?)+)/gm)]
+            .map((match) => match[1])
+            .join(" ");
     return pool.filter((id) => {
       const bot = this.bots.get(id);
       if (id === author || !bot) return false;
@@ -768,7 +774,7 @@ export class Core {
           instructions +=
             "\n\nOther bots in this conversation:\n" +
             others.map((b) => `- ${b.id}: ${b.description}`).join("\n") +
-            "\nTo hand work to one, write @<id> in your final reply. They receive your whole reply. Only mention a bot when you want it to act.";
+            "\nTo hand work to one, start a sentence of your final reply with @<id> (several: \"@a, @b and @c ...\"). They receive your whole reply. An @name inside a sentence wakes nobody, so name a bot that way when you only talk about it.";
         }
         const options = (e as { systemPromptOptions: { customPrompt: string; sections?: Record<string, string> } }).systemPromptOptions;
         const stored = this.opts.store?.thread(t.id);
