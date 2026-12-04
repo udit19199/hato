@@ -517,3 +517,19 @@ test("a disabled routine never fires", () => {
   assert.equal(store.lastRoutineSlot("sweep"), undefined);
   scheduler.stop();
 });
+
+test("an interval routine keeps its first slot when the timer is re-armed", () => {
+  const store = new MemoryStore();
+  store.setRoutineEnabled("sweep", true);
+  const clock = makeClock("2026-12-04T08:00:00Z");
+  const routine = makeRoutine({ schedule: { kind: "every", minutes: 60 } });
+  const { calls, fire } = makeFire();
+  const scheduler = new Scheduler({ store, fire, now: clock.now, setTimer: clock.setTimer });
+  scheduler.setRoutines([routine]);
+  scheduler.start();
+  clock.advance("2026-12-04T08:40:00Z");
+  scheduler.setRoutines([routine]);
+  clock.advance("2026-12-04T09:00:00Z");
+  assert.equal(calls.length, 1);
+  scheduler.stop();
+});

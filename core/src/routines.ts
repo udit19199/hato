@@ -421,6 +421,7 @@ export class Scheduler {
   private started = false;
   private stopped = false;
   private readonly running = new Map<string, Promise<void>>();
+  private readonly firstSeen = new Map<string, Date>();
 
   constructor(options: SchedulerOptions) {
     this.store = options.store;
@@ -496,7 +497,10 @@ export class Scheduler {
 
   private enabledAt(id: string, now: Date): Date {
     const last = this.store.lastRoutineSlot(id);
-    return last ? new Date(last) : now;
+    if (last) return new Date(last);
+    const seen = this.firstSeen.get(id) ?? now;
+    this.firstSeen.set(id, seen);
+    return seen;
   }
 
   private catchUp(): void {
