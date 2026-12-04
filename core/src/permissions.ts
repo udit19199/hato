@@ -64,20 +64,23 @@ function trimGlob(path: string): string {
 function commandSegments(command: string): string[][] {
   return command
     .split(/[;&|()\n`]/)
-    .map((part) => part.trim().split(/\s+/).filter((word) => word.length > 0))
+    .map((part) => part.replace(/["']/g, "").trim().split(/\s+/).filter((word) => word.length > 0))
     .filter((words) => words.length > 0);
 }
 
 function rmBlocked(words: string[], home: string): boolean {
   if (!words.some((w) => w.startsWith("-") && /[rR]/.test(w))) return false;
-  const roots = new Set(["/", home, ...systemRoots]);
-  return words.some((w) => !w.startsWith("-") && roots.has(trimGlob(expandShellWord(w, home))));
+  return words.some((w) => {
+    if (w.startsWith("-")) return false;
+    const target = trimGlob(expandShellWord(w, home));
+    return target === home || home.startsWith(target === "/" ? "/" : target + "/") || systemRoots.includes(target);
+  });
 }
 
 function bashReason(command: string, home: string): string | undefined {
   if (forkBomb.test(command)) return "Fork bombs are never allowed.";
   for (const words of commandSegments(command)) {
-    const head = words[0];
+    const head = words[0].slice(words[0].lastIndexOf("/") + 1);
     if (head === "sudo") return "sudo commands are never allowed.";
     if (head.startsWith("mkfs")) return "mkfs is never allowed.";
     if (head === "dd" && words.some((w) => w.startsWith("of=/dev/"))) return "dd cannot write to a device.";

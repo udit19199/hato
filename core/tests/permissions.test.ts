@@ -245,3 +245,12 @@ test("refusedSummary", () => {
   assert.match(two, /gmail_send/);
   assert.match(two, /bash/);
 });
+
+test("quoted targets, full command paths and parents of the home folder are blocked", () => {
+  for (const command of ['rm -rf "$HOME"', "rm -rf '/'", "/usr/bin/sudo ls", "rm -rf /Users", "rm -rf /Users/", "/bin/rm -rf ~"]) {
+    assert.notEqual(neverAllowed({ name: "bash", input: { command } }, paths), undefined, command);
+  }
+  for (const command of ['rm -rf "./build"', "rm -rf /Users/udit/Workspace/hato/build", "ls /usr/bin/sudo"]) {
+    assert.equal(neverAllowed({ name: "bash", input: { command } }, paths), undefined, command);
+  }
+});
