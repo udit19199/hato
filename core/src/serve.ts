@@ -145,7 +145,7 @@ const runtime = await ModelRuntime.create({ modelsPath: modelsFile, authPath: au
 // Test hook: HATO_SERVER_FAUX=1 registers the offline faux provider, so the
 // protocol can be exercised end to end without a network or a real model.
 if (process.env.HATO_SERVER_FAUX === "1") {
-  const { fauxProvider, fauxAssistantMessage, fauxText } = await import("@earendil-works/pi-ai");
+  const { fauxProvider, fauxAssistantMessage, fauxText } = await import("@earendil-works/pi-ai/providers/faux");
   const faux = fauxProvider({ provider: "faux", models: [{ id: "m", contextWindow: 10_000_000 }], tokensPerSecond: 1e9 });
   runtime.registerNativeProvider(faux.provider);
   await runtime.setRuntimeApiKey("faux", "k");
