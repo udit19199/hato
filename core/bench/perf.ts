@@ -83,7 +83,11 @@ async function reply(connection: Connection, idle: Map<string, () => void>, coun
 async function lifeRun(): Promise<void> {
   const root = temp();
   const state = join(root, "s");
-  const { child, socket, readyMs } = await startCore(root, state, workspace(root));
+  const work = workspace(root);
+  const first = await startCore(root, state, work);
+  record("first start to socket (ms)", first.readyMs);
+  await stopCore(first.child);
+  const { child, socket, readyMs } = await startCore(root, state, work);
   record("start to socket (ms)", readyMs);
   await sleep(1000);
   record("RSS idle 1 s after ready (MB)", rssMb(child.pid!));
