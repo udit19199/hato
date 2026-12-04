@@ -5,10 +5,14 @@ import Foundation
 final class PiSessions: ObservableObject {
   static let shared = PiSessions()
 
-  struct Approval {
-    let requestID: String
+  struct Approval: Identifiable {
+    let id: String
+    let conversationID: UUID
     let title: String
     let message: String
+    // A core ask answers allow, allow for this chat or deny with a note; the
+    // old per-chat pi path only takes approve or deny.
+    let isCore: Bool
   }
   enum RunPhase {
     case streaming
@@ -61,6 +65,37 @@ final class PiSessions: ObservableObject {
     guard case .awaitingApproval(let approval) = runs[id]?.phase else { return nil }
     return approval
   }
+  /// Core asks waiting in a chat, plus the old pi path's one approval.
+  @Published private(set) var coreAsks: [Approval] = []
+  @Published private(set) var routines: [CoreRoutine] = []
+  // User texts posted to the core and not yet echoed back; the echo is dropped.
+  private var pendingUserPosts: [UUID: [String]] = [:]
+
+  func approvals(for id: UUID) -> [Approval] {
+    coreAsks.filter { $0.conversationID == id } + (approval(for: id).map { [$0] } ?? [])
+  }
+
+  func respond(_ approval: Approval, decision: CoreAnswer, note: String?) {
+    if approval.isCore {
+      coreAsks.removeAll { $0.id == approval.id }
+      CoreClient.shared.answer(id: approval.id, decision: decision, note: note)
+    } else {
+      approve(approval.conversationID, allowed: decision != .deny)
+    }
+  }
+
+  func setRoutine(_ id: String, enabled: Bool) {
+    CoreClient.shared.setRoutine(id: id, enabled: enabled)
+  }
+
+  func runRoutine(_ id: String) {
+    CoreClient.shared.runRoutine(id: id)
+  }
+
+  /// Snapshot mode only: fixture routines for the Settings section.
+  func replaceRoutines(_ new: [CoreRoutine]) {
+    routines = new
+  }
   /// Snapshot mode only: conversations shown as running without a real run.
   var snapshotRunning: Set<UUID> = []
 
@@ -77,7 +112,7 @@ final class PiSessions: ObservableObject {
   }
   func stopConversation(_ id: UUID) {
     if useCore {
-      CoreClient.shared.stop(thread: id)
+      CoreClient.shared.stop(thread: ConversationStore.shared.conversation(id: id)?.threadID ?? id.uuidString)
       finishCoreRuns(id, status: .stopped)
       return
     }
@@ -91,7 +126,7 @@ final class PiSessions: ObservableObject {
   func approve(_ id: UUID, allowed: Bool) {
     guard let approval = approval(for: id) else { return }
     do {
-      try worker(id)?.send(.approval(id: approval.requestID, allowed: allowed))
+      try worker(id)?.send(.approval(id: approval.id, allowed: allowed))
       runs[id]?.phase = .streaming
     } catch { fail(id, error.localizedDescription) }
   }
@@ -123,9 +158,13 @@ final class PiSessions: ObservableObject {
       return
     }
     let speakers = speakers ?? Self.mentioned(in: text, conversation)
+    // The appended message may have given the chat its title.
+    let current = store.conversation(id: conversationID) ?? conversation
     CoreClient.shared.send(
-      thread: conversationID, members: conversation.memberIDs, cwd: conversation.workingDirectory)
-    CoreClient.shared.post(thread: conversationID, text: text, author: sender, wake: speakers)
+      thread: current.threadID, members: current.memberIDs, cwd: current.workingDirectory,
+      title: current.title, mode: current.mode)
+    pendingUserPosts[conversationID, default: []].append(text)
+    CoreClient.shared.post(thread: current.threadID, text: text, author: sender, wake: speakers)
   }
   /// Group members @mentioned in `text`, in the order they appear; else the lead bot.
   /// Not private: the isolated check in scripts/BotChatsCheck.swift calls it.
@@ -270,8 +309,8 @@ final class PiSessions: ObservableObject {
       if event.method == "confirm" {
         runs[id]?.phase = .awaitingApproval(
           Approval(
-            requestID: requestID, title: event.title ?? "Approve change",
-            message: event.message?.text ?? ""))
+            id: requestID, conversationID: id, title: event.title ?? "Approve change",
+            message: event.message?.text ?? "", isCore: false))
       } else if event.method == "notify", let text = event.message?.text,
         let handoff = try? JSONDecoder().decode(Handoff.self, from: Data(text.utf8))
       {
@@ -316,16 +355,22 @@ final class PiSessions: ObservableObject {
     reflectCoreRuns(id)
   }
 
+  private func conversationID(for event: CoreEvent) -> UUID? {
+    event.thread.flatMap { ConversationStore.shared.conversationID(forThread: $0) }
+  }
+
   private func receiveCore(_ event: CoreEvent) {
     switch event.kind {
     case .runStart:
-      guard let id = event.thread, let runIndex = event.run, let bot = event.bot else { return }
+      guard let id = conversationID(for: event), let runIndex = event.run, let bot = event.bot
+      else { return }
       let response = StoredMessage(role: .assistant, content: "", botID: bot, status: .streaming)
       coreRuns[id, default: [:]][runIndex] = Run(messageID: response.id, botID: bot)
       ConversationStore.shared.appendMessage(to: id, message: response)
       reflectCoreRuns(id)
     case .delta:
-      guard let id = event.thread, let runIndex = event.run, let delta = event.text else { return }
+      guard let id = conversationID(for: event), let runIndex = event.run, let delta = event.text
+      else { return }
       coreRuns[id]?[runIndex]?.text += delta
       if let run = coreRuns[id]?[runIndex] {
         ConversationStore.shared.updateMessage(
@@ -333,7 +378,7 @@ final class PiSessions: ObservableObject {
       }
       reflectCoreRuns(id)
     case .runEnd:
-      guard let id = event.thread, let runIndex = event.run else { return }
+      guard let id = conversationID(for: event), let runIndex = event.run else { return }
       guard let run = coreRuns[id]?.removeValue(forKey: runIndex) else { return }
       let failure = event.error ?? run.failure
       ConversationStore.shared.updateMessage(
@@ -343,14 +388,63 @@ final class PiSessions: ObservableObject {
       ConversationStore.shared.persistNow()
       reflectCoreRuns(id)
     case .idle:
-      guard let id = event.thread else { return }
+      guard let id = conversationID(for: event) else { return }
       reflectCoreRuns(id)
+    case .thread:
+      guard let thread = event.thread else { return }
+      let store = ConversationStore.shared
+      if store.conversationID(forThread: thread) != nil {
+        store.updateCoreThread(
+          thread: thread, title: event.title ?? "", members: event.members,
+          mode: event.mode ?? .full)
+      } else {
+        store.createCoreThread(
+          thread: thread, title: event.title ?? "", kind: event.threadKind ?? "direct",
+          members: event.members, mode: event.mode ?? .full)
+      }
+    case .message:
+      guard let id = conversationID(for: event), let text = event.text else { return }
+      if let bot = event.bot {
+        // A run's own final text arrives here just before run_end, and the run
+        // events already show it. A hand-off line or an answer posted back from
+        // another thread has no run of its own in this chat.
+        if coreRuns[id]?.values.contains(where: { $0.botID == bot }) == true { return }
+        ConversationStore.shared.appendMessage(
+          to: id, message: StoredMessage(role: .assistant, content: text, botID: bot))
+      } else if event.author == "system" {
+        ConversationStore.shared.appendMessage(
+          to: id, message: StoredMessage(role: .system, content: text))
+      } else {
+        // The app shows its own sends at once; drop the core's echo of them.
+        if consumePosted(text, in: id) { return }
+        ConversationStore.shared.appendMessage(
+          to: id, message: StoredMessage(role: .user, content: text))
+      }
+    case .ask:
+      guard let id = conversationID(for: event), let askID = event.askID else { return }
+      coreAsks.append(
+        Approval(
+          id: askID, conversationID: id, title: event.toolName ?? "Approve tool",
+          message: event.toolInput ?? "", isCore: true))
+    case .host:
+      guard event.hostKind == "calendar", let hostID = event.hostID, let request = event.hostRequest
+      else { return }
+      Task {
+        let reply = await MacCalendar.handle(request)
+        let result = (try? JSONSerialization.jsonObject(with: Data(reply.utf8))) ?? ["error": reply]
+        CoreClient.shared.hostResult(id: hostID, result: result)
+      }
+    case .routines:
+      routines = event.routines
     case .died:
+      coreAsks = []
+      pendingUserPosts = [:]
       for id in coreRuns.keys {
         finishCoreRuns(id, status: .failed, failure: event.message)
       }
     case .error:
-      guard let id = event.thread else { return }
+      pendingUserPosts = [:]
+      guard let id = conversationID(for: event) else { return }
       if coreRuns[id]?.isEmpty == false {
         finishCoreRuns(id, status: .failed, failure: event.message)
       } else if let conversation = ConversationStore.shared.conversation(id: id) {
@@ -368,8 +462,17 @@ final class PiSessions: ObservableObject {
             status: .failed, failure: failure))
         ConversationStore.shared.persistNow()
       }
-    case .ready, .tool, .message:
+    case .ready, .tool:
       break
     }
+  }
+
+  private func consumePosted(_ text: String, in id: UUID) -> Bool {
+    guard var texts = pendingUserPosts[id], let index = texts.firstIndex(of: text) else {
+      return false
+    }
+    texts.remove(at: index)
+    pendingUserPosts[id] = texts.isEmpty ? nil : texts
+    return true
   }
 }

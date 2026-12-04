@@ -1,7 +1,7 @@
 import Foundation
 
 enum MessageRole: String, Codable, Sendable {
-  case user, assistant
+  case user, assistant, system
 }
 
 enum MessageStatus: String, Codable, Sendable {

@@ -91,7 +91,7 @@ final class PiSettings: ObservableObject {
     mcpProcess = nil
     status = "Connection setup cancelled."
   }
-  private static let mailFile = PiRPC.configDirectory.appendingPathComponent("mail.json")
+  static let mailFile = PiRPC.configDirectory.appendingPathComponent("mail.json")
   /// Saves the Gmail address and app password in an owner-only file, then checks them with Gmail.
   func saveMail(address: String, password: String) {
     let saved = ["address": address, "password": password.replacingOccurrences(of: " ", with: "")]

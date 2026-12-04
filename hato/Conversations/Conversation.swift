@@ -1,5 +1,18 @@
 import Foundation
 
+/// What a bot may do in this chat without asking (docs/architecture/permissions.md §1).
+enum AccessMode: String, Codable, Sendable {
+  case supervised, auto, full
+
+  var label: String {
+    switch self {
+    case .supervised: "Supervised"
+    case .auto: "Auto"
+    case .full: "Full access"
+    }
+  }
+}
+
 struct Conversation: Identifiable, Codable, Equatable, Sendable {
   let id: UUID
   var title: String
@@ -13,14 +26,24 @@ struct Conversation: Identifiable, Codable, Equatable, Sendable {
   var allowsMCP: Bool
   // Working folder pi runs in. Nil means no repo: pi stays in its config dir.
   var workingDirectory: String?
+  // Whether the bot asks before it acts; a new chat starts at full access.
+  var mode: AccessMode
+  // The core's own id for a thread it created (a task, a routine run); nil for
+  // chats the app made, whose thread id is the conversation's UUID.
+  var coreThreadID: String?
+  // The core's kind for a created thread: direct, group, routine or task.
+  var threadKind: String?
 
   var memberIDs: [UUID] { [botID] + extraBotIDs }
   var isGroup: Bool { !extraBotIDs.isEmpty }
+  var isCoreThread: Bool { coreThreadID != nil }
+  var threadID: String { coreThreadID ?? id.uuidString }
 
   init(
     id: UUID = UUID(), title: String, botID: UUID, extraBotIDs: [UUID] = [], messages: [StoredMessage] = [],
     createdAt: Date = Date(), updatedAt: Date = Date(), allowsMCP: Bool = true,
-    workingDirectory: String? = nil
+    workingDirectory: String? = nil, mode: AccessMode = .full, coreThreadID: String? = nil,
+    threadKind: String? = nil
   ) {
     self.id = id
     self.title = title
@@ -31,10 +54,14 @@ struct Conversation: Identifiable, Codable, Equatable, Sendable {
     self.updatedAt = updatedAt
     self.allowsMCP = allowsMCP
     self.workingDirectory = workingDirectory
+    self.mode = mode
+    self.coreThreadID = coreThreadID
+    self.threadKind = threadKind
   }
 
   private enum CodingKeys: String, CodingKey {
     case id, title, botID, extraBotIDs, messages, createdAt, updatedAt, allowsMCP, workingDirectory
+    case mode, coreThreadID, threadKind
     // Pre-bot chats stored the bot reference under this key.
     case agentID
   }
@@ -54,6 +81,9 @@ struct Conversation: Identifiable, Codable, Equatable, Sendable {
     updatedAt = try values.decode(Date.self, forKey: .updatedAt)
     allowsMCP = try values.decodeIfPresent(Bool.self, forKey: .allowsMCP) ?? true
     workingDirectory = try values.decodeIfPresent(String.self, forKey: .workingDirectory)
+    mode = try values.decodeIfPresent(AccessMode.self, forKey: .mode) ?? .full
+    coreThreadID = try values.decodeIfPresent(String.self, forKey: .coreThreadID)
+    threadKind = try values.decodeIfPresent(String.self, forKey: .threadKind)
   }
 
   func encode(to encoder: Encoder) throws {
@@ -67,5 +97,8 @@ struct Conversation: Identifiable, Codable, Equatable, Sendable {
     try values.encode(updatedAt, forKey: .updatedAt)
     try values.encode(allowsMCP, forKey: .allowsMCP)
     try values.encodeIfPresent(workingDirectory, forKey: .workingDirectory)
+    try values.encode(mode, forKey: .mode)
+    try values.encodeIfPresent(coreThreadID, forKey: .coreThreadID)
+    try values.encodeIfPresent(threadKind, forKey: .threadKind)
   }
 }

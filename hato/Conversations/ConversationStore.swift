@@ -143,6 +143,53 @@ final class ConversationStore: ObservableObject {
     conversations.first { $0.id == id }
   }
 
+  func conversationID(forThread thread: String) -> UUID? {
+    conversations.first { $0.threadID == thread }?.id
+  }
+
+  /// A thread the core created (a bot's task, a routine run, a message from the
+  /// `hato` command) becomes a chat of its own; members map back to workspace bots.
+  @discardableResult
+  func createCoreThread(
+    thread: String, title: String, kind: String, members: [UUID], mode: AccessMode
+  ) -> Conversation? {
+    let known = members.filter { BotLibrary.shared.bot(id: $0) != nil }
+    guard let lead = known.first else { return nil }
+    let conversation = Conversation(
+      title: title.isEmpty ? "Chat" : title, botID: lead, extraBotIDs: Array(known.dropFirst()),
+      workingDirectory: BotLibrary.workspace.path, mode: mode, coreThreadID: thread,
+      threadKind: kind)
+    conversations.insert(conversation, at: 0)
+    scheduleSave()
+    return conversation
+  }
+
+  func updateCoreThread(thread: String, title: String, members: [UUID], mode: AccessMode) {
+    guard let index = conversations.firstIndex(where: {
+      $0.threadID == thread && $0.threadKind != nil
+    }) else { return }
+    let known = members.filter { BotLibrary.shared.bot(id: $0) != nil }
+    if let lead = known.first, conversations[index].memberIDs != known {
+      conversations[index].botID = lead
+      conversations[index].extraBotIDs = Array(known.dropFirst())
+    }
+    if !title.isEmpty { conversations[index].title = title }
+    conversations[index].mode = mode
+    conversations[index].updatedAt = Date()
+    scheduleSave()
+  }
+
+  func setMode(_ mode: AccessMode, for conversationID: UUID) {
+    guard let index = conversations.firstIndex(where: { $0.id == conversationID }),
+      conversations[index].mode != mode
+    else { return }
+    conversations[index].mode = mode
+    scheduleSave()
+    if PiSessions.shared.useCore {
+      CoreClient.shared.setMode(thread: conversations[index].threadID, mode: mode)
+    }
+  }
+
   @discardableResult
   func createConversation(bot: BotDefinition, extraBotIDs: [UUID] = []) -> Conversation {
     // New chats work in the workspace folder.
@@ -188,8 +235,10 @@ final class ConversationStore: ObservableObject {
 
   func deleteConversation(_ id: UUID) {
     PiSessions.shared.stopConversation(id)
-    // The core keeps per-thread state and sessions; deletion forgets both.
-    if PiSessions.shared.useCore { CoreClient.shared.drop(thread: id) }
+    // The core keeps per-thread state, sessions and its store row; deletion forgets all.
+    if PiSessions.shared.useCore, let thread = conversation(id: id)?.threadID {
+      CoreClient.shared.drop(thread: thread)
+    }
     conversations.removeAll { $0.id == id }
     if selectedConversationID == id {
       selectedConversationID = nil

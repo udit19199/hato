@@ -3,6 +3,12 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        // Routines fire only while the app runs; on wake the core catches up.
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { _ in
+            Task { @MainActor in CoreClient.shared.wake() }
+        }
         DispatchQueue.main.async {
             Self.hideWindowTitle()
             Self.activateMainWindow()
