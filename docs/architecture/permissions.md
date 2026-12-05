@@ -1,48 +1,68 @@
 # Access modes
 
-Decision D16 (replaces D8 and D9): whether a bot asks before it acts is a setting on each thread, not a feature. It works the way T3 Code's Access setting does (`RuntimeMode` in `packages/contracts/src/orchestration.ts` of pingdotgg/t3code: Supervised, Auto-accept edits, Auto, Full access).
+Decision D16: whether a bot asks before it acts is a mode on each thread, not a feature. It works the way T3 Code's Access setting does.
 
 ## 1. The modes
 
-| Mode | Shown as | The bot asks before |
-|---|---|---|
-| `supervised` | Supervised | Every `edit` and every `act` |
-| `auto` | Auto | Every `act` |
-| `full` | Full access | Nothing |
+| Mode | The bot asks before |
+|---|---|
+| `supervised` | Every `edit` and every `act` |
+| `auto` | Every `act` |
+| `full` | Nothing |
 
-- A thread's mode is picked in the composer and can change at any time. It applies from the next tool call.
-- A new thread takes the default from Settings. The default ships as `full`, as in T3 Code.
-- A bot file may set `hato.max_mode`. The thread's mode is then never broader than that for this bot.
+- A thread's mode is stored with the thread and can change at any time (`mode` command, `set_mode` tool). It applies from the next tool call.
+- New threads start `full`.
+- A bot file may set `hato.max_mode`. The bot's effective mode is then never broader than that cap, whichever mode the thread has.
 
 ## 2. Tool kinds
 
-The mode needs to know what a tool call does. Every tool has one kind, decided in code from the tool and its arguments, never from its name.
+Every tool call gets one kind, from the tool and its arguments, in code (`toolKind` in [`core/src/permissions.ts`](../../core/src/permissions.ts)):
 
-| Kind | Meaning | Examples |
-|---|---|---|
-| `read` | Changes nothing | `mail_search`, `mail_read`, `calendar_list`, `read_thread`, pi `read`, `grep`, `ls`, `find` |
-| `edit` | Changes the user's own things, and the change can be reversed | pi `write`/`edit`, memory and state files, `mail_label`, `mail_draft`, calendar events with no guests, every app-control tool (control.md) |
-| `act` | Other people see it, or it cannot be reversed, or it runs a command | `mail_send`, calendar events with guests, permanent deletes, pi `bash` |
+| Kind | Tools |
+|---|---|
+| `read` | `read`, `grep`, `ls`, `find`, `list_bots`, `list_threads`, `read_thread`, `search_threads`, `codemode` |
+| `edit` | `write`, `edit`, `send_to_thread`, `create_thread`, `set_members`, `set_mode` |
+| `act` | `bash`, and any tool not named above |
 
-MCP tools: `read` when the server marks the tool `readOnlyHint: true`, otherwise `act`. The user can change a tool's kind in Settings.
+MCP tools are `read` when the server marks the tool `readOnlyHint: true`, otherwise `act`.
 
-## 3. Asking
+## 3. The decision
 
-- The check is one pi `tool_call` handler in the core (pi `docs/extensions.md` "tool_call").
-- When the mode says ask, the run waits. The thread shows the tool, its arguments and three answers: Allow, Allow for this chat, Deny. Deny can carry a note, which the bot receives as the tool's error.
+`decide` runs on every tool call, inside pi's `tool_call` handler:
+
+| Case | Result |
+|---|---|
+| The kind is `read` | Runs |
+| The mode does not ask for this kind | Runs |
+| The user answered "Allow for this chat" for this tool name in this thread | Runs |
+| The run is unattended and the mode would ask | Refused |
+| Otherwise | Asks |
+
+## 4. Asking
+
+- The run waits on a promise. The core emits an `ask` event (protocol.md §4) and the client shows the tool, its arguments and three answers: `allow`, `allow_chat`, `deny`.
+- `allow_chat` adds the tool name to the thread's allowed set; later calls of that tool in that thread run without asking.
+- `deny` can carry a note. The note (or "The user denied this call.") becomes the tool's error text, so the bot reads it.
 - Other bots and other threads keep running while one run waits.
-- Nothing else exists around this: no proposals, no hold timers, no undo list.
+- Stopping or deleting a thread denies its open asks ("The run was stopped." / "The chat was deleted.").
 
-## 4. Runs nobody is watching
+## 5. Unattended runs
 
-A run started by a routine or by an incoming message has nobody to answer a question.
+A routine run has nobody to answer a question, and so does any thread reached from one. A call that would ask is refused with "Not allowed in this run." Every refused call is listed at the end of the bot's final message, so the user can run it from the thread.
 
-- A routine file sets its own `mode` (routines.md §1). The default is `auto`.
-- A call that would ask is refused, and the bot is told "Not allowed in this run". The run's last message lists what was refused, so the user can run it from the thread.
+## 6. Never allowed
 
-## 5. Never allowed
+Blocked in every mode, in code, before the mode check:
 
-Blocked in every mode, in code:
+| Call | Block |
+|---|---|
+| `bash` with `sudo`, `mkfs`, `dd` writing to a device, a fork bomb, or `rm` with `-r`/`-R` aimed at the home folder, a system root or `/` | The command never runs |
+| File tools (`read`, `write`, `edit`, `ls`, `grep`, `find`) on `~/.ssh`, `~/Library/Keychains` or the state folder | The call never runs |
+| `bash` in a shared thread | Refused |
+| File tools reading the memory folder or state files in a shared thread | Refused |
 
-- pi `bash` commands that delete the home folder, system folders or `/`, `mkfs`, `dd` to a disk, fork bombs and `sudo`. This checks the command text; it is not a sandbox (security.md §5).
-- File tools that touch `~/.ssh`, `~/Library/Keychains` or Hato's state folder.
+The bash block checks the command text. It is not a sandbox; a bot with `bash` runs commands as the user (security.md §4).
+
+## 7. What does not exist
+
+No proposals, no hold timers, no undo list, no ledger, no per-tool settings screen. The mode, the kind and the never-list are the whole gate.

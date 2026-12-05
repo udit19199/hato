@@ -1,3 +1,5 @@
+Not built. Kept for history; see README.md.
+
 # Connectors
 
 ## 1. What each connector gives bots

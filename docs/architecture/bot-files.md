@@ -3,72 +3,74 @@
 ## 1. Layout
 
 ```
-~/Hato/                                  the workspace (Settings can move it)
-  AGENTS.md                                 rules every bot reads
+<workspace>/
+  AGENTS.md                        rules every bot reads
   .agents/
-    agents/<bot>.md                         one bot per file
-    skills/<skill>/SKILL.md                 Agent Skills standard
-    mcp.json                                MCP servers (mcpServers format)
-    hato/routines/<routine>.md           one routine per file (routines.md)
-    state/<bot>.md                          the bot's open work (context.md §4a)
-  memory/                                   the memory repo, or wherever memory_dir points
-  .claude/agents  -> ../.agents/bots      links Hato creates and repairs,
-  .claude/skills  -> ../.agents/skills      so Claude Code and Cursor read the same files
-  work/<bot>/                               each bot's working folder for file tools
+    bots/<bot>.md                   one bot per file
+    skills/<skill>/                 Agent Skills folders
+    mcp.json                        MCP servers (mcpServers format)
+    hato/routines/<id>.md           one routine per file (routines.md)
+    state/<bot>.md                  the bot's open work (context.md §4)
+  memory/                           the default memory repo (context.md §3)
 ```
 
-The workspace can be any folder that has `.agents/bots/`, for example an existing dotfiles repo (`~/Workspace/dotfiles`), set in Settings; the default is `~/Hato`. A bot file with only `name` and `description` and a body (no `hato:` key) is valid and takes all defaults. `name` may be lower-case; the display name defaults to the capitalised name.
+The workspace is set with `--workspace` on the core. It can be any folder with `.agents/bots/`, for example an existing dotfiles repo.
 
-There is no standard for agent files across tools (research of 27 Nov 2026: Claude Code, Cursor, OpenCode, Codex, Copilot and Antigravity all differ). They agree on Markdown with YAML frontmatter, `name`, `description`, and the body as the system prompt. Hato uses exactly that shared part at the top level and puts everything of its own under one `hato:` key.
+There is no standard for agent files across tools. Claude Code, Cursor, OpenCode, Codex, Copilot and Antigravity all differ. They agree on Markdown with YAML frontmatter, `name`, `description` and the body as the system prompt. Hato uses that shared part and puts its own fields under one `hato:` key.
 
 ## 2. A bot file
 
 ```markdown
 ---
 name: mail
-description: Handles Udit's Gmail. Use for inbox sweeps, replies and follow-ups.
+description: Handles the user's mail. Use for inbox sweeps and follow-ups.
 model: inherit
 hato:
-  version: 1
-  display_name: Mail
   model: relay/claude-sonnet-5-5
   thinking: medium
+  tools: [read, grep, ls, search_threads]
+  mcp: { notion: [search, fetch] }
   skills: [mail-triage]
-  tools: { mail: true }
   mentions: [inbox]
-  color: "#4f7cff"
+  max_mode: full
 ---
 
-You are Mail. You keep Udit's inbox at zero without him reading it.
+You are Mail. You keep the inbox at zero without the user reading it.
 
 - Archive newsletters and receipts. Draft replies for anything that needs one.
-- Flag only what Udit alone can do, with the deadline.
+- Flag only what the user alone can do, with the deadline.
 ```
 
-Fields and defaults: [types/bot-file.ts](types/bot-file.ts) `BotFileFrontmatter`.
+| Field | Default | Meaning |
+|---|---|---|
+| `name` | required | The bot id. Must equal the file stem. Used in `@mentions`, thread members and routines |
+| `description` | `""` | One line, shown to other bots and in `list_bots` |
+| `model` | — | `"provider/model"`, or `"inherit"` for the core default |
+| `hato.model` | core default | `"provider/model"`, overrides the core default for this bot |
+| `hato.thinking` | `off` | `off`, `minimal`, `low`, `medium`, `high` or `xhigh` |
+| `hato.tools` | pi's built-ins | The tool names the bot gets. Built-in names are `read`, `bash`, `edit`, `write`, `ls`, `grep`, `find`, `powershell` |
+| `hato.mcp` | `{}` | Server name to the tool names of that server the bot may use. Every other tool of the server stays hidden |
+| `hato.skills` | `[]` | Skill folder names under `.agents/skills/` |
+| `hato.mentions` | `[]` | Extra names that wake the bot, besides its id. Matched case-insensitive |
+| `hato.max_mode` | none | Caps the bot's access mode: `supervised`, `auto` or `full` |
+
+The loader is [`core/src/bots.ts`](../../core/src/bots.ts). A file with only `name`, `description` and a body is valid and takes every default.
 
 ## 3. Rules
 
-1. `name` equals the file stem and is the bot's id. Renaming a file in Finder makes a new bot; the app's Rename moves history to the new id in one transaction.
-2. `hato.version` is 1. A higher version marks the file `invalid` with "Made by a newer Hato".
-3. Secrets and absolute paths never go in these files. `work_dir` is relative to the workspace.
-4. The body is the bot's instructions, at most 8 KB. Longer bodies are an error, so the identity block stays small (context.md §2).
-5. Skills are referenced by name, never pasted in. pi lists their names and descriptions; the bot reads a skill when it needs it.
-6. `hato.max_mode` caps the access mode of any thread this bot runs in (permissions.md §1).
+1. `name` equals the file stem and is the bot's id. Renaming the file makes a new bot.
+2. The body is the bot's instructions, at most 8 KB (8,192 bytes). A longer body is an error, so detail goes in a skill.
+3. Secrets never go in these files. The model keys live in the files the core is started with (security.md §5).
+4. Skills are referenced by name, never pasted in. The core resolves each to `<workspace>/.agents/skills/<name>`.
+5. An `@name` in a bot's reply hands work to that bot (runtime.md §6).
+6. Bot files have no version field. Routine files carry `hato.version: 1` (routines.md §1).
 
 ## 4. Loading
 
-- The loader reads every file at start and watches the folder (FSEvents through Node `fs.watch`, debounced 300 ms).
-- Each file is parsed and checked against the TypeBox schema. Errors are per field path ("hato.tools.mail: expected true or false"). An invalid file marks that bot `invalid`: its threads show the error and it takes no runs. Other bots are not affected.
-- A changed bot file applies to new sessions. Live sessions of that bot are disposed when idle, so the next run picks up the change. The shell shows "Mail was updated; open chats use it from the next message."
-- A deleted file marks the bot `removed`. Its threads stay, read-only, until the file comes back.
+- The core reads every `.md` file in the bots folder at start and watches the folder. A change reloads the folder after 300 ms.
+- Each file is read and checked. An error names the file and the field: `bot file <path>: <field>: <message>`. A file that fails for the first time drops that bot only; a bot that loaded before keeps its last good definition until the file parses again. The others load, and an `error` line on stdout carries the message (system.md §4).
+- A changed bot file applies from its next run. Its sessions are disposed at once when idle, or after the current run. An unknown bot in a thread is an error for that bot's run; the thread and its history stay.
 
 ## 5. Other tools
 
-| Tool | Reads bots | Reads skills |
-|---|---|---|
-| Claude Code | via `.claude/agents` link; ignores the `hato:` key | via `.claude/skills` link |
-| Cursor | via `.claude/agents` link | `.agents/skills` directly |
-| Codex, OpenCode, pi | not as bots | `.agents/skills` directly |
-
-Export (Settings > Bots > Export) writes a folder with the bot file, its skills and its routines, with no memory, threads or connections.
+The same folders are plain files, so other agent tools can read them: any tool that reads Markdown with YAML frontmatter and a body. Skills are Agent Skills folders and work as they are. Links under `.claude/` are the user's to make; the core does not create them.

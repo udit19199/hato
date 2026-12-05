@@ -1,40 +1,68 @@
 import { readFileSync } from "node:fs";
+import { basename } from "node:path";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
+import type { Mode } from "./domain.ts";
+
+type Thinking = "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
+
+const THINKING: readonly unknown[] = ["off", "minimal", "low", "medium", "high", "xhigh"];
+const MODES: readonly unknown[] = ["supervised", "auto", "full"];
+const BODY_CAP = 8192;
 
 export type Bot = {
   id: string;
   description: string;
-  // undefined means pi's default built-in tools (what a pi CLI session gets);
-  // an empty list means no built-in tools at all.
+  // undefined means pi's default built-in tools; an empty list means none.
   tools?: string[];
-  // MCP server name -> the tool names of that server the bot may use; every
-  // other tool of the server stays hidden.
+  // MCP server name -> the only tools of that server the bot may use.
   mcp: Record<string, string[]>;
   instructions: string;
-  // "provider/id" overriding the core default model for this bot's sessions.
   model?: string;
-  // Absolute skill paths loaded for this bot's sessions.
   skills?: string[];
+  skillNames?: string[];
+  maxMode?: Mode;
+  thinking?: Thinking;
+  mentions?: string[];
 };
 
+type Hato = { tools?: unknown; mcp?: unknown; model?: unknown; max_mode?: unknown; thinking?: unknown; skills?: unknown; mentions?: unknown };
+
 export function loadBot(path: string): Bot {
-  const { frontmatter, body } = parseFrontmatter<{
-    name?: string;
-    description?: string;
-    model?: string;
-    hato?: { tools?: string[]; mcp?: Record<string, string[]>; model?: string };
-  }>(readFileSync(path, "utf8"));
-  if (!frontmatter.name) throw new Error(`bot file ${path}: frontmatter missing name`);
-  // A file with no hato: key takes defaults: pi's built-in tools, no MCP,
-  // the core default model. "inherit" means the same as no model at all.
-  const model = frontmatter.hato?.model
-    ?? (frontmatter.model && frontmatter.model !== "inherit" ? frontmatter.model : undefined);
+  const fail = (field: string, message: string): never => {
+    throw new Error(`bot file ${path}: ${field}: ${message}`);
+  };
+  const strings = (value: unknown, field: string): string[] | undefined => {
+    if (value !== undefined && (!Array.isArray(value) || value.some((item) => typeof item !== "string" || item === ""))) fail(field, "expected a list of names");
+    return value as string[] | undefined;
+  };
+  const { frontmatter, body } = parseFrontmatter<{ name?: unknown; description?: unknown; model?: unknown; hato?: Hato }>(readFileSync(path, "utf8"));
+  const { name, description } = frontmatter;
+  const hato = frontmatter.hato ?? {};
+  if (typeof name !== "string" || name === "") fail("name", "missing");
+  if (name !== basename(path).replace(/\.md$/, "")) fail("name", "must equal the file name");
+  if (typeof hato !== "object" || Array.isArray(hato)) fail("hato", "expected a map");
+  const instructions = body.trim();
+  if (Buffer.byteLength(instructions) > BODY_CAP) fail("body", "longer than 8 KB; move detail into a skill");
+  if (hato.max_mode !== undefined && !MODES.includes(hato.max_mode)) fail("hato.max_mode", "expected supervised, auto or full");
+  if (hato.thinking !== undefined && !THINKING.includes(hato.thinking)) fail("hato.thinking", `expected one of ${THINKING.join(", ")}`);
+  const mcp = hato.mcp ?? {};
+  if (typeof mcp !== "object" || mcp === null || Array.isArray(mcp) || Object.values(mcp).some((tools) => !Array.isArray(tools) || tools.some((tool) => typeof tool !== "string"))) {
+    fail("hato.mcp", "expected a map of server name to tool names");
+  }
+  if (hato.model !== undefined && (typeof hato.model !== "string" || !hato.model.includes("/"))) fail("hato.model", 'expected "provider/model"');
+  const skillNames = strings(hato.skills, "hato.skills");
+  if (skillNames?.some((skill) => !/^[\w.-]+$/.test(skill) || skill.startsWith("."))) fail("hato.skills", "expected skill folder names");
+  const common = typeof frontmatter.model === "string" && frontmatter.model !== "inherit" && frontmatter.model.includes("/") ? frontmatter.model : undefined;
   return {
-    id: frontmatter.name,
-    description: frontmatter.description ?? "",
-    tools: frontmatter.hato?.tools,
-    mcp: frontmatter.hato?.mcp ?? {},
-    instructions: body.trim(),
-    model,
+    id: name as string,
+    description: typeof description === "string" ? description : "",
+    tools: strings(hato.tools, "hato.tools"),
+    mcp: mcp as Record<string, string[]>,
+    instructions,
+    model: (hato.model as string | undefined) ?? common,
+    skillNames,
+    maxMode: hato.max_mode as Mode | undefined,
+    thinking: hato.thinking as Thinking | undefined,
+    mentions: strings(hato.mentions, "hato.mentions")?.map((mention) => mention.toLowerCase()),
   };
 }

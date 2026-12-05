@@ -1,71 +1,62 @@
 # Storage
 
-## 1. Two stores, two jobs
+The core keeps two kinds of state: one SQLite file for everything it owns, and the user's files (bot files, memory repo, state files) outside it.
 
-| Store | Holds | Writer | Why it is separate |
-|---|---|---|---|
-| `hato.db` (SQLite, [schema.sql](schema.sql)) | Everything Hato owns: threads, transcript, runs, actions, routines state, connections, mail cache, channel links. Memory and ledger do not live here (replaced by D17; see context.md) | Core only | Transactions, constraints, FTS, one file to back up |
-| `sessions/<session-id>.jsonl` (pi format) | Model context of one session: what the model saw, tool results, compaction summaries | pi, inside the core | pi owns compaction and its format. The model's view is not the user's transcript |
+## 1. The SQLite store
 
-These are not two copies of one thing. The transcript is what the user and bots said, never compacted. The session is what one model saw, compacted and full of tool output. A group thread has one transcript and one session per bot.
+One file: `<state>/hato.db`. Opened with `node:sqlite` `DatabaseSync`, mode 0600, `journal_mode = WAL`, `foreign_keys = ON`, `busy_timeout = 5000`, `synchronous = NORMAL`. One connection, one writer; every write is a short transaction. The code is [`core/src/store.ts`](../../core/src/store.ts).
 
-Today's app stores each chat twice with the same meaning (current-state.md §1). The new split removes that.
+Only these tables exist:
 
-### How they link
+| Table | Columns | Notes |
+|---|---|---|
+| `threads` | `id`, `kind` (`direct`/`group`/`routine`/`task`), `title`, `audience`, `mode` (default `full`), `parent_thread_id`, `routine_id`, `last_seq`, `last_activity_at`, `created_at` | A `task` thread has a parent; a `routine` thread has a routine id (checked) |
+| `thread_members` | `thread_id`, `bot_id`, `position` | Member order; the first is the lead |
+| `episodes` | `id`, `thread_id`, `n`, `opened_at`, `closed_at`, `carry_over` (max 600 characters) | One open episode per thread (unique index) |
+| `messages` | `id`, `thread_id`, `seq`, `episode_id`, `author` (JSON), `kind` (`chat`/`handoff`/`handoff_result`/`routine_prompt`/`episode_break`), `text`, `created_at` | `seq` is gap-free per thread, taken with `UPDATE … RETURNING` |
+| `messages_fts` | FTS5 on `messages.text` | Contentless with `contentless_delete`; the row id is the message's rowid; a trigger removes rows on delete. Indexes `chat`, `handoff` and `handoff_result` |
+| `routines` | `id`, `enabled` | Whether the user turned each routine on |
+| `routine_runs` | `routine_id`, `scheduled_for`, `outcome` (`ran`/`failed`/`skipped_overlap`/`missed`) | Primary key `(routine_id, scheduled_for)`: a slot fires at most once |
 
-- `sessions.jsonl_path` names the file. The core opens it with `SessionManager.open(path)` and creates new ones with `SessionManager.create(cwd, sessionsDir)` (pi `src/core/session-manager.ts:1777-1788`).
-- A bot message row is written when the run starts (status `streaming`) and updated once when it ends. Text deltas are not written to SQLite while streaming (operations.md §2 covers what a crash loses).
-- If a session file is missing or unreadable, the core starts a new episode for that thread with a carry-over built from the transcript (context.md §7) and logs it. The transcript is never rebuilt from a session file.
+Times are ISO 8601 UTC text. The `author` column holds the tagged union `{kind: "user"} | {kind: "bot", botId} | {kind: "system"}` as JSON.
 
-## 2. Rules for the SQLite store
+There is no `bots`, `runs`, `actions`, `handoffs`, `ledger`, `memory`, `connections`, mail or channel table. Those designs were never built; see [schema.sql](schema.sql) for the history.
 
-- **One connection, one writer.** All writes go through one `Store` object in the core. Reads use the same connection; WAL lets the shell-facing read paths stay fast. `node:sqlite` `DatabaseSync` (assumption A6). Every write is a short synchronous transaction; nothing awaits network or the model inside one.
-- **Commit, then emit.** A command handler runs one transaction, collects its events, commits, then hands the events to the bus (invariant 9).
-- **JSON columns** hold tagged unions from [types/domain.ts](types/domain.ts). They are validated by the TypeBox schema when written and trusted when read. A generated column pulls out a field when it must be indexed (`messages.author_bot`, `actions.kind`).
-- **Strict tables, checks for enums.** Every enum in the types is a `CHECK (... IN ...)` in SQL. A test reads both and fails if they differ (operations.md §5).
-- **Counters** (`threads.last_seq`, `actions.number`) are taken inside the same transaction that uses them: `UPDATE threads SET last_seq = last_seq + 1 ... RETURNING last_seq`.
-- **No deletes of history** except when the user deletes a thread (cascades) or retention runs (§4).
+## 2. Migrations
 
-## 3. Files on disk
+- `PRAGMA user_version` is the schema version. The core carries an ordered list of migrations in code and runs the missing ones in one transaction at start.
+- A database newer than the core refuses to open ("store schema version N is newer than M"). No down migrations.
 
-```
-~/Library/Application Support/Hato/
-  hato.db, hato.db-wal, hato.db-shm
-  sessions/<session-id>.jsonl          pi session files
-  attachments/<message-id>/<name>      images and files in messages
-  agent/                               pi agentDir: settings.json, models.json (no secrets, see connectors.md §6)
-  logs/core.log, logs/core.1.log       rotating, 10 MB each, 5 kept
-  shell/snapshot.json                  shell-owned: last snapshot for painting at launch
-  backups/hato-<date>.db            daily, 7 kept (operations.md §4)
+## 3. The user's files
 
-~/Hato/                             the workspace (bot-files.md)
-```
+The workspace and the memory repo are the user's. The core reads and watches them; only bots write to the memory repo and the state files, and only git commits those (context.md §3).
 
-File modes: folders 0700, files 0600.
-
-## 4. Retention
-
-| Data | Kept |
+| Where | What |
 |---|---|
-| Threads, messages | Until the user deletes them |
-| Runs and tool calls | 90 days, then rows go but messages stay (`messages.run_id` set to NULL) |
-| Actions | Final ones 90 days; `pending` 7 days, then `expired` |
-| Session files | While their episode is open, then 30 days after it closes. A closed episode's carry-over keeps its gist |
-| Mail headers | 90 days back from now; bodies 14 days after last read |
-| Routine runs | 90 days |
-| Memory journal | 180 days |
+| `<workspace>/AGENTS.md` | Rules every bot reads (first 4 KB) |
+| `<workspace>/.agents/bots/` | One bot per `.md` file (bot-files.md) |
+| `<workspace>/.agents/skills/` | Skill folders |
+| `<workspace>/.agents/mcp.json` | MCP servers, `mcpServers` format |
+| `<workspace>/.agents/hato/routines/` | One routine per `.md` file |
+| `<workspace>/.agents/state/<bot>.md` | Each bot's open work |
+| `<memory dir>` | The memory repo, a git repo if the user made one |
 
-Retention runs once a day from the scheduler, in small batches so no transaction holds the writer for more than 50 ms.
+## 4. The core's other files
 
-## 5. Migrations
+| Where | What |
+|---|---|
+| `<state>/hato.db`, `-wal`, `-shm` | The store (§1) |
+| `<state>/control.sock` | The control socket |
+| `<runs>/agent/` | pi's agent dir |
+| `<runs>/mcp.log` | The MCP server log |
+| `<sessions>/` | pi session files, one JSONL per (thread, bot, episode); see runtime.md §4 |
 
-- `PRAGMA user_version` is the schema version. The core carries an ordered list of migrations, each a SQL file plus an optional TypeScript step, and runs the missing ones inside one transaction at start.
-- Before migrating, the core copies the database to `backups/hato-pre-v<N>.db`.
-- A database newer than the core refuses to open, and the shell says so. No down migrations.
-- Bot and routine files carry `hato.version` (bot-files.md §3). A newer version than the core knows marks that file `invalid`, it does not stop the core.
+The state folder is created mode 0700.
 
-## 6. Search
+## 5. Retention and backups
 
-- `messages_fts` indexes `messages.text` for `chat`, `handoff` and `handoff_result` messages. The row id is the message's SQLite `rowid`. The store keeps it in step in the same transaction as the message write.
-- Recall queries (context.md §5) join back to `messages` and `threads` to filter by audience and membership, so the index itself holds no permissions.
-- Mail search goes to Gmail (its search is better than ours) and fills the header cache with what it returns.
+Nothing is deleted on a schedule. No backup job runs. A thread is deleted only when a client sends `delete`, which cascades to its members, episodes, messages and FTS rows. The user's own files are theirs to back up.
+
+## 6. Without a store
+
+Bench runs start the core without `--state`. Then nothing persists, the control socket and the app-control tools stay off, and the scheduler does not run. Threads live only in memory for the run.

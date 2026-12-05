@@ -1,31 +1,33 @@
 # Build plan
 
-From today's app (current-state.md) to this design. Each step is one PR that leaves `main` working.
+What is built, then what is next.
 
-## 1. Order
+## 1. Built
 
-Steps 1, 3, 4 and the group part of 5 of the old plan are built on branch `build-perf-calendar` as of 29 Nov 2026: the core process, `CoreClient`, chats, groups and @mention hand-offs. The order from here (decision D19):
-
-| # | Step | Done when |
+| Part | Where | State |
 |---|---|---|
-| 1 | **Real bot files**: the app and core load bots from the workspace's `.agents/bots/*.md`; the app's own `definition.json` library is removed after import | Udit's eleven Captains appear in the app and Luffy hands a question to Nami in a group |
-| 2 | **App control**: control.md tools, the socket and the `hato` command | Luffy, from one chat, starts a thread with Nami and gets her answer back; `hato send` does the same from a terminal |
-| 3 | **Memory**: memory repo sections, file tools scoped to it, the write queue with git, state files | A fact Nami saves in one chat is used by Jinbei in another, and appears as a commit in `~/memory` |
-| 4 | **Routines and dreaming** | An 08:00 routine runs with the window closed; the dream routine proposes edits to memory |
-| 5 | **Mail and calendar on the core** | App-password sign-in in under 2 minutes; every mail and calendar tool works |
-| 6 | **Access modes** | A Supervised thread asks before an edit; a Full thread does not |
-| 7 | **iMessage channel** | Self-chat replies and reply-to routing work from an iPhone |
-| 8 | **Packaging**: bundled Node, signing, first-run setup | A clean Mac runs the app with no Node installed |
+| One core on the pi SDK: routing, runs, sessions, hand-offs, asks, limits, code mode, MCP | `core/src/core.ts` | Working; proved with the real crew |
+| SQLite store | `core/src/store.ts` | Working |
+| Control socket and the `hato` command | `core/src/socket.ts`, `core/bin/hato.ts` | Working |
+| Bot files with a folder watch | `core/src/bots.ts`, `core/src/serve.ts` | Working |
+| Routines and the scheduler | `core/src/routines.ts` | Working; the mail schedule kind is parsed and never fires (no mail in v1) |
+| Memory repo writes with the git queue, state files, context sections, recall | `core/src/memory-writes.ts`, `core/src/context.ts` | Working |
+| Access modes, the never-list, the ask | `core/src/permissions.ts` | Working |
+| App-control tools | `core/src/control.ts` | Working |
+| Rune client: sidebar, chat, composer, new chat, routines, ask card, run errors, Markdown replies | `client/src/` | Working on Mac; Linux not checked yet |
+| Tests and the real crew bench | `core/tests/`, `core/bench/`, `client/tests/` | Run per operations.md §1 |
 
-Each "Done when" is checked with the real Captains (decision D20).
+The build order in D19 is done, except for its mail, iMessage and packaging steps, which D25 drops or defers.
 
-## 2. Migrating data
+## 2. Next
 
-- `conversations.json` → threads (direct or group, by member count) and messages, one episode each, marked imported.
-- `bots/<id>/definition.json` → a bot file in the workspace's `.agents/bots/`; the old files are copied to `~/Workspace/local/hato/backup-<date>/` first. There is no ledger to migrate.
-- Old pi session folders are not carried over. The first new message in an imported thread opens a new episode with a carry-over built from the imported transcript.
-- `mail.json` app password → Keychain, then the file is removed (after the user's yes).
+1. **Packaging.** One bundle with Node, the core and the Rune client; code signing; first-run setup for the model and the workspace. Today the core is started by hand or by the Rune client from the source tree.
+2. **Linux check.** Run the Rune client on Linux against a standalone core. The client already picks `$XDG_STATE_HOME/hato/control.sock`; nothing has run it on Linux yet. Prove it with `cargo test` and the headless snapshot mode on a Linux machine.
+3. **A Settings screen.** Choose the workspace, the model and the memory folder, and see routine and bot load errors. Today these are start flags and the socket's `set` command.
+4. **Dreaming.** Ship a dream routine, off by default, that reads recent threads with the recall tools and edits the memory repo (context.md §8).
 
-## 3. What gets deleted from today's code
+## 3. Dropped from the first version
 
-`PiRPC.swift`, `PiSessions.swift`, `PiProtocol.swift`, `ConversationStore.swift`'s JSON persistence and `hato-pi.ts` once their steps land. `MacCalendar.swift` stays as the EventKit side of host requests.
+- Mail and calendar on the core (D25).
+- The iMessage channel, its episode rules and `notify: imessage` (D25).
+- Migrating the old app's JSON chats. The core reads the workspace bot files and its own store; nothing imports `conversations.json`.

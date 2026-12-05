@@ -1,3 +1,5 @@
+Not built. Kept for history; see README.md.
+
 # Current state
 
 How the app on `main` works today, before the redesign in this folder. Written 15 Nov 2026 from `main` at `3444e9b`. "Measured" means a number from a run. "Suspected" means a reading of the code that build must still measure.

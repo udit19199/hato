@@ -1,30 +1,13 @@
-# Hato verification map
+# Verification map
 
-Two layers. The isolated check runs headless in a temp home. The full app layer opens the real window and defaults to read-only.
+Each note names the check that proves one area and the result to look for. Start with [the skill](../SKILL.md): it owns the order, the rules and the evidence folder.
 
-## Baseline preconditions
+| Change touches | Read |
+|---|---|
+| Threads, messages, modes, members, the wire | [threads.md](threads.md) |
+| @mentions, hop limit, the failure guard | [handoffs.md](handoffs.md) |
+| Routine files, the scheduler, the routines view | [routines.md](routines.md) |
+| Memory folder, state file, context assembly | [memory.md](memory.md) |
+| Client screens and scenes | [ui.md](ui.md) |
 
-- Repo checkout builds: `hato` scheme in `hato.xcodeproj`.
-- pi 1.2.0+ installed. Provider sign-in done in the live app before any mutating run.
-- No second Hato copy running during a mutating run.
-- Evidence goes to `/tmp/verify-hato/<run-id>/` and survives cleanup.
-
-## Driving conventions
-
-- Start with [the verifier instructions](../SKILL.md), including its doctor.
-- Run `scripts/check-bot-chats.sh` before any full app mutation. If it fails, stop.
-- In the live app, walk Home, sidebar, New Chat, Settings. Read only unless mutation was approved and a backup exists.
-- One chat id per mutating run. Record it with every artifact.
-
-## Proof and skip reporting
-
-- Isolated proof: full `check-bot-chats.sh` stdout with PASS lines.
-- App proof: screenshots of each stop plus the persisted chat record.
-- Report a missing sign-in or running copy as blocked with the exact check that failed.
-
-## Features
-
-- [New chat walkthrough](./new-chat.md) covers the full app path Home to first message.
-- [Group chats](./groups.md) covers @mentions, whole-name matching, and changing members.
-- [Providers and models](./providers.md) covers Settings catalog and model pick.
-- [Bot persistence check](./bot-persistence.md) covers the isolated script and migration.
+A note's check is the minimum. Add the layer the change touches: a core change reruns steps 1-2 of the skill, a client change reruns steps 3-4, and any behaviour claim that tests do not cover gets a `hato` command run or the crew run.

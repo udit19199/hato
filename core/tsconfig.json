@@ -8,8 +8,19 @@
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
-    "types": ["node"],
-    "allowImportingTsExtensions": true
+    "types": [
+      "node"
+    ],
+    "allowImportingTsExtensions": true,
+    "incremental": true,
+    "tsBuildInfoFile": "./node_modules/.cache/tsc/tsconfig.tsbuildinfo"
   },
-  "include": ["src/**/*.ts", "bench/**/*.ts"]
+  "include": [
+    "src/**/*.ts",
+    "bench/crew.ts",
+    "bench/group.ts",
+    "bench/perf.ts",
+    "tests/**/*.ts",
+    "bin/**/*.ts"
+  ]
 }

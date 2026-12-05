@@ -11,3 +11,5 @@ xcuserdata/
 *.xcworkspace/xcuserdata/
 DerivedData/
 core/node_modules/
+client/target/
+.claude/worktrees/

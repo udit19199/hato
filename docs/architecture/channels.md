@@ -1,3 +1,5 @@
+Not built. Kept for history; see README.md.
+
 # Channels
 
 A **channel** is a way to reach bots from outside the app. v1 has two: the desktop app itself, and iMessage. The Router treats both the same: a channel message is an input to a thread (runtime.md §1).
