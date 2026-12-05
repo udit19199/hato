@@ -1,0 +1,49 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1440">
+<title>Hato Home One Agent</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Old+Mincho:wght@500&family=Zen+Kaku+Gothic+New:wght@400;500&display=swap">
+<style>/* Layout: one 1440 by 900 window. The chat with Hato fills the left; one quiet panel on the right lists what needs you, then the threads Hato opened. Black and white only. */
+:root { color-scheme: dark; --display: "Zen Old Mincho", "Hiragino Mincho ProN", serif; --text: "Zen Kaku Gothic New", "Hiragino Sans", system-ui, sans-serif;
+  --bg: #000; --raise: #111; --line: #1C1C1C; --fg: #FFF; --read: #D6D6D6; --dim: #7A7A7A; --faint: #4A4A4A; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: #000; color: var(--read); font: 400 15px/1.65 var(--text); }
+.win { width: 1440px; height: 900px; display: grid; grid-template-columns: minmax(0, 1fr) 400px; overflow: hidden; }
+.mid { display: flex; flex-direction: column; min-width: 0; position: relative; }
+.mark { position: absolute; top: 26px; left: 30px; font: 500 26px/1 var(--display); color: var(--fg); }
+.col { width: 100%; max-width: 660px; margin: 0 auto; padding: 0 24px; }
+.msgs { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 30px; padding-bottom: 36px; }
+.me { align-self: flex-end; background: var(--raise); color: var(--fg); padding: 9px 15px; border-radius: 16px; max-width: 80%; }
+.who { font-size: 12.5px; color: var(--dim); padding-bottom: 2px; }
+.ask { color: var(--fg); }
+.btns { display: flex; gap: 18px; align-items: center; padding-top: 14px; }
+.go { background: var(--fg); color: #000; font-weight: 500; border-radius: 8px; padding: 6px 16px; font-size: 14px; }
+.alt { color: var(--dim); font-size: 14px; }
+.comp { border: 1px solid var(--line); border-radius: 12px; padding: 13px 16px; color: var(--faint); margin-bottom: 30px; }
+.panel { border-left: 1px solid var(--line); padding: 30px 28px; display: flex; flex-direction: column; min-width: 0; }
+.lbl { font-size: 12px; color: var(--faint); padding: 0 0 10px; display: flex; justify-content: space-between; }
+.lbl.need { color: var(--fg); }
+.th { padding: 9px 0; color: var(--dim); display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.th small { display: block; font-size: 12px; color: var(--faint); }
+.th time { font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.th.need { color: var(--fg); } .th.need small { color: var(--dim); }
+.gap { height: 34px; }
+</style>
+<div class="win"><div class="mid"><div class="mark" lang="ja">鳩</div><div class="col msgs">
+<div class="me">Book the cheapest of the three places for Jan 12 to 19, and see what renews this month.</div>
+<div><div class="who">Hato</div>I opened two threads: Lisbon booking, with scout, and December renewals, with ledger.</div>
+<div><div class="who">Hato</div>ledger is done. Two renew before the 15th: the domain on the 9th for $14, and the cloud backup on the 12th for $72, up from $60.</div>
+<div><div class="who">Hato</div><span class="ask">Keep the cloud backup?</span><div class="btns"><span class="go">Keep</span><span class="alt">Cancel it</span></div></div>
+</div><div class="col"><div class="comp">Message Hato</div></div></div>
+<div class="panel">
+<div class="lbl need"><span>Needs you</span><span>2</span></div>
+<div class="th need"><div>Keep the cloud backup?<small>December renewals · ledger</small></div><time>6 min</time></div>
+<div class="th need"><div>Read the letter to the landlord<small>Letter to the landlord · scribe</small></div><time>21 min</time></div>
+<div class="gap"></div>
+<div class="lbl"><span>Threads</span><span>5</span></div>
+<div class="th"><div>Lisbon booking<small>scout · working</small></div><time>4 min</time></div>
+<div class="th"><div>December renewals<small>ledger · done</small></div><time>10:41</time></div>
+<div class="th"><div>Letter to the landlord<small>scribe · done</small></div><time>10:27</time></div>
+<div class="th"><div>Three papers on retrieval<small>reader · done</small></div><time>09:50</time></div>
+<div class="th"><div>Server check<small>watch · failed</small></div><time>09:15</time></div>
+</div></div>
