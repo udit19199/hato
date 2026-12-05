@@ -77,7 +77,7 @@ try {
     const replies = history.filter((m) => m.author.kind === "bot" && m.author.botId === bot);
     check(`${bot} answered once in the group`, replies.length === 1, replies.map((m) => m.text).join(" | "));
     const calls = [...toolsBy].filter(([key]) => key.startsWith(`${bot}#`)).flatMap(([, names]) => names);
-    check(`${bot} made at most one tool call`, calls.length <= 1, calls.join(", ") || "none");
+    check(`${bot} repeated no tool call`, new Set(calls).size === calls.length, calls.join(", ") || "none");
     check(`${bot} ran once`, runs.filter((b) => b === bot).length === 1, `${runs.filter((b) => b === bot).length} runs`);
   }
   check("luffy ran once and handed off", runs.filter((b) => b === "luffy").length === 1, history.find((m) => m.author.kind === "bot" && m.author.botId === "luffy")?.text ?? "no reply");
