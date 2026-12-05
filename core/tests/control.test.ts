@@ -18,7 +18,6 @@ import type {
   Message,
   MessageKind,
   Mode,
-  RoutineOutcome,
   SearchHit,
   Store,
   Thread,
@@ -217,6 +216,7 @@ class FakeHost implements ControlHost {
   routines = () => [{ id: "sweep", description: "Sweep.", enabled: false }];
   setRoutine(): void {}
   runRoutine(): void {}
+  wake(): void {}
   requireModel(): void {}
   settings = () => ({ workspace: "", model: "", memory: "", stateDir: "", models: [] });
   setSetting = this.settings;

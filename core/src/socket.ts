@@ -55,6 +55,9 @@ function run(host: ControlHost, req: Request): unknown {
     case "routine_run":
       host.runRoutine(req.routineId ?? "");
       return null;
+    case "wake":
+      host.wake();
+      return null;
     case "threads":
       return listThreads(host, { query });
     case "read":

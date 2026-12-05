@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import {
@@ -14,7 +14,6 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { Model } from "@earendil-works/pi-ai/compat";
 import type { Bot } from "./bots.ts";
-import { createTools } from "./tools.ts";
 import { contextSections, hatoRules, pathIsPrivate } from "./context.ts";
 import { controlTools } from "./control.ts";
 import type { Ask, AskAnswer, Author, BotInfo, ControlEvent, ControlHost, Message, MessageKind, RoutineHost, RoutineInfo, SettingsHost, SettingsInfo, Store, ToolKind } from "./domain.ts";
@@ -22,26 +21,19 @@ import { createMemoryWriter } from "./memory-writes.ts";
 import { capMode, decide, expandTilde, FILE_TOOLS, neverAllowed, refusedSummary, toolKind } from "./permissions.ts";
 import type { Routine } from "./routines.ts";
 
-type ThreadMessage = { seq: number; author: string; text: string; at: number };
-type ToolCall = { name: string; args: unknown; ms?: number; isError?: boolean; error?: string };
+type ThreadMessage = { seq: number; author: string; text: string };
+type ToolCall = { name: string; args: unknown };
 type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number };
 
-export type RunMetrics = {
+type RunMetrics = {
   index: number;
   bot: string;
   threadId: string;
-  startMs: number;
-  endMs?: number;
-  modelMs: number;
   turns: number;
   usage: Usage;
-  turnUsage: (Usage & { ms: number })[];
   tools: ToolCall[];
-  prompt: string;
   finalText?: string;
   error?: string;
-  declBytes?: number;
-  declTools?: string[];
 };
 
 export const HOP_LIMIT = 8;
@@ -62,6 +54,7 @@ const NO_EXTRAS: RoutineHost & SettingsHost = {
   routines: () => [],
   setRoutine: () => {},
   runRoutine: () => {},
+  wake: () => {},
   settings: () => ({ workspace: "", model: "", memory: "", stateDir: "", models: [] }),
   setSetting: () => {
     throw new Error("Settings are not available here.");
@@ -100,11 +93,10 @@ type ThreadState = {
   chain: { runs: number };
   waiters: (() => void)[];
   bots: Map<string, BotThreadState>;
-  members?: string[];
-  cwd?: string;
+  members: string[];
 };
 
-export type CoreEvent =
+type CoreEvent =
   | { kind: "delta"; thread: string; bot: string; run: number; text: string }
   | { kind: "tool"; thread: string; bot: string; run: number; name: string; ms?: number; isError?: boolean }
   | { kind: "message"; thread: string; author: string; text: string; message?: Message }
@@ -122,12 +114,10 @@ export type CoreOptions = {
   model?: Model<any>;
   bots: Bot[];
   runDir: string;
+  sessionsDir: string;
   mcpServers?: Record<string, McpServerConfig>;
-  mcpExposure?: "direct" | "codemode" | "hybrid";
-  onEvent?: (e: CoreEvent) => void;
-  sessionDir?: (threadId: string, botId: string) => string;
-  store?: Store;
-  workspace?: Workspace;
+  store: Store;
+  workspace: Workspace;
 };
 
 type PendingReturn = { target: string; from: { threadId: string; botId: string }; afterSeq: number; firstRun: number; wake: boolean };
@@ -143,17 +133,15 @@ export class Core {
   readonly threads = new Map<string, ThreadState>();
   readonly runs: RunMetrics[] = [];
   mcpServers: Record<string, McpServerConfig>;
-  readonly mcpExposure: "direct" | "codemode" | "hybrid";
   private readonly listeners = new Set<(event: ControlEvent) => void>();
   private readonly returns: PendingReturn[] = [];
   private readonly asks = new Map<string, { ask: Ask; resolve: (answer: AskAnswer) => void }>();
-  private memoryWriter?: { wrote(file: string): Promise<{ committed: boolean; conflict?: string }> };
+  private memoryWriter: { wrote(file: string): Promise<{ committed: boolean; conflict?: string }> };
   private lastStored?: Message;
-  private sweeper?: NodeJS.Timeout;
+  private readonly sweeper: NodeJS.Timeout;
   private running = 0;
   private readonly slotWaiters: (() => void)[] = [];
   private askCount = 0;
-  private draftCount = 0;
   private readonly opts: CoreOptions;
 
   constructor(opts: CoreOptions) {
@@ -163,10 +151,9 @@ export class Core {
     this.bots = new Map(opts.bots.map((b) => [b.id, b]));
     this.runDir = opts.runDir;
     this.mcpServers = opts.mcpServers ?? {};
-    this.mcpExposure = opts.mcpExposure ?? "hybrid";
     mkdirSync(opts.runDir, { recursive: true });
-    if (opts.workspace) this.memoryWriter = createMemoryWriter(opts.workspace.memoryDir);
-    if (opts.sessionDir) this.sweeper = setInterval(() => this.sweepSessions(), 60_000).unref();
+    this.memoryWriter = createMemoryWriter(opts.workspace.memoryDir);
+    this.sweeper = setInterval(() => this.sweepSessions(), 60_000).unref();
   }
 
   private sweepSessions(): void {
@@ -193,9 +180,8 @@ export class Core {
   }
 
   private emit(e: CoreEvent): void {
-    this.opts.onEvent?.(e);
     const { kind, thread, ...rest } = e;
-    const stored = kind === "thread" ? { thread: this.opts.store?.thread(thread) } : {};
+    const stored = kind === "thread" ? { thread: this.opts.store.thread(thread) } : {};
     for (const listener of this.listeners) listener({ type: kind, threadId: thread, ...rest, ...stored });
   }
 
@@ -204,13 +190,9 @@ export class Core {
   }
 
   setWorkspace(workspace: Workspace, mcpServers: Record<string, McpServerConfig>): void {
-    const previous = this.opts.workspace?.dir;
     this.opts.workspace = workspace;
     this.memoryWriter = createMemoryWriter(workspace.memoryDir);
     this.mcpServers = mcpServers;
-    for (const t of this.threads.values()) {
-      if (t.cwd === previous) t.cwd = workspace.dir;
-    }
     this.retireSessions(() => true);
   }
 
@@ -238,7 +220,6 @@ export class Core {
 
   controlHost(extras: RoutineHost & SettingsHost = NO_EXTRAS): ControlHost {
     const store = this.opts.store;
-    if (!store) throw new Error("the core has no store");
     return {
       ...extras,
       store,
@@ -295,7 +276,6 @@ export class Core {
     if (!stored) throw new Error(`No thread "${input.threadId}".`);
     const t = this.thread(stored.id);
     t.members = stored.members;
-    t.cwd ??= this.opts.workspace?.dir;
     const author = input.author.kind === "bot" ? input.author.botId : input.author.kind;
     if (input.from) {
       const source = this.thread(input.from.threadId);
@@ -328,7 +308,7 @@ export class Core {
       if (!this.threads.has(pending.from.threadId)) continue;
       const replies = t.messages.filter((m) => m.seq > pending.afterSeq && m.author !== "user" && m.author !== "system" && m.author !== pending.from.botId);
       const failed = this.runs.slice(pending.firstRun).filter((r) => r.threadId === t.id && r.error);
-      const title = this.opts.store?.thread(t.id)?.title ?? t.id;
+      const title = this.opts.store.thread(t.id)?.title ?? t.id;
       const body = [...replies.map((m) => `${m.author}: ${m.text}`), ...failed.map((r) => `${r.bot} failed: ${r.error}`)].join("\n");
       this.thread(pending.from.threadId).depth = t.depth;
       this.post(pending.from.threadId, replies.at(-1)?.author ?? "system", `Answer from "${title}":\n${body || "No answer."}`, {
@@ -360,7 +340,7 @@ export class Core {
   }
 
   async runRoutine(routine: Routine): Promise<"ran" | "failed"> {
-    const store = this.opts.store!;
+    const store = this.opts.store;
     if (!this.bots.has(routine.lead)) return "failed";
     const members = [routine.lead, ...routine.bots.filter((id) => id !== routine.lead)];
     const existing = store.listThreads().find((x) => x.routineId === routine.id);
@@ -376,7 +356,6 @@ export class Core {
     store.newEpisode(stored.id, carry || undefined);
     const t = this.thread(stored.id);
     t.members = members;
-    t.cwd = this.opts.workspace?.dir;
     t.unattended = true;
     const before = this.runs.length;
     this.emit({ kind: "thread", thread: stored.id });
@@ -391,16 +370,11 @@ export class Core {
   thread(id: string): ThreadState {
     let t = this.threads.get(id);
     if (!t) {
-      t = { id, messages: [], lastSeq: 0, busy: 0, hops: 0, depth: 0, allowed: new Set(), unattended: false, chain: { runs: 0 }, waiters: [], bots: new Map() };
+      const members = this.opts.store.thread(id)?.members ?? [];
+      t = { id, messages: [], lastSeq: 0, busy: 0, hops: 0, depth: 0, allowed: new Set(), unattended: false, chain: { runs: 0 }, waiters: [], bots: new Map(), members };
       this.threads.set(id, t);
     }
     return t;
-  }
-
-  configureThread(id: string, config: { members: string[]; cwd?: string }): void {
-    const t = this.thread(id);
-    t.members = config.members;
-    t.cwd = config.cwd;
   }
 
   setBots(bots: Bot[]): void {
@@ -433,35 +407,22 @@ export class Core {
     this.denyAsks(threadId, "The chat was deleted.");
   }
 
-  post(threadId: string, author: string, text: string, opts: { noMentions?: boolean; wake?: string[]; kind?: MessageKind } = {}): number {
+  post(threadId: string, author: string, text: string, opts: { wake?: string[]; kind?: MessageKind } = {}): number {
     const t = this.thread(threadId);
-    const msg: ThreadMessage = { seq: ++t.lastSeq, author, text, at: Date.now() };
+    const msg: ThreadMessage = { seq: ++t.lastSeq, author, text };
     t.messages.push(msg);
     if (author === "user") {
       t.hops = 0;
       t.depth = 0;
       t.chain = { runs: 0 };
     }
-    const store = this.opts.store;
-    let message: Message | undefined;
-    if (store) {
-      if (!store.thread(threadId)) {
-        const members = t.members ?? [];
-        store.createThread({ id: threadId, kind: members.length > 1 ? "group" : "direct", title: text.slice(0, 60), members });
-      }
-      const stored: Author = author === "user" || author === "system" ? { kind: author } : { kind: "bot", botId: author };
-      message = this.lastStored = store.addMessage({ threadId, author: stored, text, kind: opts.kind });
-    }
+    const stored: Author = author === "user" || author === "system" ? { kind: author } : { kind: "bot", botId: author };
+    const message = (this.lastStored = this.opts.store.addMessage({ threadId, author: stored, text, kind: opts.kind }));
     this.emit({ kind: "message", thread: threadId, author, text, message });
-    let targets = opts.wake ?? [];
-    if (!opts.wake && !opts.noMentions) {
-      targets = this.mentioned(t.members ?? [...this.bots.keys()], author, text);
-      const lead = t.members?.[0];
-      if (author === "user" && lead && this.mentioned([...this.bots.keys()], author, text).length === 0) targets = [lead];
-      if (author !== "user" && targets.length > 0) {
-        if (t.hops >= HOP_LIMIT) targets = [];
-        else t.hops += targets.length;
-      }
+    let targets = opts.wake;
+    if (!targets) {
+      targets = t.hops >= HOP_LIMIT ? [] : this.mentioned(t.members, author, text);
+      t.hops += targets.length;
     }
     for (const id of targets) this.wake(t, id);
     return msg.seq;
@@ -492,15 +453,14 @@ export class Core {
     setImmediate(() => void this.runLoop(t, st, botId));
   }
 
-  private startRun(t: ThreadState, botId: string, prompt: string): RunMetrics {
-    const run: RunMetrics = { index: this.runs.length, bot: botId, threadId: t.id, startMs: Date.now(), modelMs: 0, turns: 0, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, turnUsage: [], tools: [], prompt };
+  private startRun(t: ThreadState, botId: string): RunMetrics {
+    const run: RunMetrics = { index: this.runs.length, bot: botId, threadId: t.id, turns: 0, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, tools: [] };
     this.runs.push(run);
     this.emit({ kind: "run_start", thread: t.id, bot: botId, run: run.index });
     return run;
   }
 
   private endRun(run: RunMetrics): void {
-    run.endMs = Date.now();
     this.emit({ kind: "run_end", thread: run.threadId, bot: run.bot, run: run.index, text: run.finalText, error: run.error, turns: run.turns, usage: run.usage });
   }
 
@@ -526,7 +486,7 @@ export class Core {
       if (st.currentRun) {
         st.currentRun.error = message;
       } else {
-        const failed = this.startRun(t, botId, "");
+        const failed = this.startRun(t, botId);
         failed.error = message;
         this.endRun(failed);
       }
@@ -547,7 +507,7 @@ export class Core {
   }
 
   private async runOnce(t: ThreadState, st: BotThreadState, botId: string, session: AgentSession, prompt: string): Promise<void> {
-    const run = this.startRun(t, botId, prompt);
+    const run = this.startRun(t, botId);
     Object.assign(st, { currentRun: run, toolOrder: new Map(), failedSigs: new Map(), turnCalls: 0, turnFailures: 0, badTurns: 0, guardAbort: false, refused: [], stopReason: undefined });
     const timer = setTimeout(() => this.halt(t, st, botId, "Stopped after 15 minutes"), RUN_TIME_LIMIT_MS);
     try {
@@ -589,10 +549,10 @@ export class Core {
       if (!model) throw new Error(`bot ${botId}: unknown model "${bot.model}"`);
     }
     if (!model) throw new Error(NO_MODEL);
-    const cwd = t.cwd ?? this.runDir;
     const ws = this.opts.workspace;
+    const cwd = ws.dir;
     const store = this.opts.store;
-    const episode = store?.thread(t.id) ? store.openEpisode(t.id) : undefined;
+    const episode = store.openEpisode(t.id);
     const agentDir = join(this.runDir, "agent");
     mkdirSync(agentDir, { recursive: true });
 
@@ -607,7 +567,7 @@ export class Core {
         }
       });
       pi.on("before_agent_start", (e) => {
-        const others = (t.members ?? [...this.bots.keys()]).filter((id) => id !== botId).flatMap((id) => this.bots.get(id) ?? []);
+        const others = t.members.filter((id) => id !== botId).flatMap((id) => this.bots.get(id) ?? []);
         let instructions = bot.instructions;
         if (others.length > 0) {
           instructions +=
@@ -616,11 +576,11 @@ export class Core {
             "\nTo hand work to one, start a sentence of your final reply with @<id> (several: \"@a, @b and @c ...\"). They receive your whole reply. An @name inside a sentence wakes nobody, so name a bot that way when you only talk about it.";
         }
         const options = (e as { systemPromptOptions: { customPrompt: string; sections?: Record<string, string> } }).systemPromptOptions;
-        const stored = store?.thread(t.id);
-        if (ws && stored) {
+        const stored = store.thread(t.id);
+        if (stored) {
           const stateFile = join(ws.dir, ".agents", "state", `${botId}.md`);
           instructions += "\n\n" + hatoRules({ memoryDir: ws.memoryDir, stateFile }) + `\nThis thread's id is ${t.id}.`;
-          const carryOver = st.carried ? undefined : (episode?.carryOver ?? undefined);
+          const carryOver = st.carried ? undefined : (episode.carryOver ?? undefined);
           const { sections } = contextSections({ memoryDir: ws.memoryDir, stateFile, thread: stored, botId, now: new Date(), timeZone: ws.timeZone, carryOver });
           st.carried = true;
           options.sections = { ...options.sections, ...sections };
@@ -634,8 +594,8 @@ export class Core {
         if (seen !== undefined && seen.count >= 2) {
           return { block: true, reason: `This exact call already failed: ${seen.error.slice(0, 300)}. Change the arguments or stop.` };
         }
-        const stored = store?.thread(t.id);
-        if (!ws || !stored) return undefined;
+        const stored = store.thread(t.id);
+        if (!stored) return undefined;
         const call = { name: ev.toolName, input: ev.input };
         const never = neverAllowed(call, { home: homedir(), stateDir: ws.stateDir, cwd });
         if (never) return { block: true, reason: never };
@@ -679,15 +639,12 @@ export class Core {
       });
       factories.push(createMcpExtension({ loadConfig: () => ({ servers, errors: [], autoEnableCodemode: false }), logPath: join(this.runDir, "mcp.log") }));
     }
-    const codemode = this.mcpExposure !== "direct";
-    if (codemode) {
-      const inline = mcpServerNames.length > 0 ? { inlineBudget: Number.MAX_SAFE_INTEGER } : {};
-      factories.push(createCodemodeExtension({ mode: this.mcpExposure === "codemode" ? "only" : "on", ...inline, models: false }));
-    }
+    const inline = mcpServerNames.length > 0 ? { inlineBudget: Number.MAX_SAFE_INTEGER } : {};
+    factories.push(createCodemodeExtension({ mode: "on", ...inline, models: false }));
 
-    const agentsPath = ws ? join(ws.dir, "AGENTS.md") : undefined;
+    const agentsPath = join(ws.dir, "AGENTS.md");
     const agentsFile =
-      agentsPath && existsSync(agentsPath)
+      existsSync(agentsPath)
         ? { path: agentsPath, content: Buffer.from(readFileSync(agentsPath)).subarray(0, AGENTS_FILE_CAP).toString("utf8") }
         : undefined;
     const resourceLoader = new DefaultResourceLoader({
@@ -702,25 +659,7 @@ export class Core {
     });
     await resourceLoader.reload();
 
-    const added = store ? controlTools(this.controlHost(), { botId, threadId: t.id }) : [];
-    const customTools = [
-      ...createTools(bot.tools ?? [], {
-        sendHandoff: (to, text) => {
-          if (!this.bots.has(to)) return `Unknown bot "${to}". Known bots: ${[...this.bots.keys()].join(", ")}.`;
-          if (t.hops >= HOP_LIMIT) return `Hop limit reached (${HOP_LIMIT} hand-offs in this thread). Answer with what you have.`;
-          if (this.threads.get(t.id) !== t) return "This chat was deleted.";
-          t.hops++;
-          this.post(t.id, botId, text, { wake: [to] });
-          return undefined;
-        },
-        saveDraft: (draft) => {
-          const n = ++this.draftCount;
-          appendFileSync(join(this.runDir, "drafts.jsonl"), `${JSON.stringify({ n, ...draft, at: new Date().toISOString() })}\n`);
-          return n;
-        },
-      }),
-      ...added,
-    ];
+    const customTools = controlTools(this.controlHost(), { botId, threadId: t.id });
 
     // No tools list means pi's defaults. An MCP bot gets a denylist, because an allowlist also hides MCP tools.
     const toolSelection =
@@ -728,7 +667,7 @@ export class Core {
         ? {}
         : mcpServerNames.length > 0
           ? { excludeTools: BUILT_INS.filter((name) => !(bot.tools ?? []).includes(name)) }
-          : { tools: [...bot.tools, ...added.map((tool) => tool.name), ...(codemode ? ["codemode"] : [])] };
+          : { tools: [...bot.tools, ...customTools.map((tool) => tool.name), "codemode"] };
 
     const { session } = await createAgentSession({
       cwd,
@@ -739,14 +678,12 @@ export class Core {
       resourceLoader,
       ...toolSelection,
       customTools,
-      sessionManager: this.opts.sessionDir
-        ? SessionManager.continueRecent(cwd, this.opts.sessionDir(t.id, botId) + (episode && episode.n > 1 ? `-e${episode.n}` : ""))
-        : SessionManager.inMemory(cwd),
-      settingsManager: SettingsManager.inMemory({ compaction: { enabled: this.opts.sessionDir !== undefined } }),
+      sessionManager: SessionManager.continueRecent(cwd, join(this.opts.sessionsDir, `${t.id}-${botId}`) + (episode.n > 1 ? `-e${episode.n}` : "")),
+      settingsManager: SettingsManager.inMemory({ compaction: { enabled: true } }),
     });
     created = session;
     await session.bindExtensions({});
-    if (codemode) session.setActiveToolsByName([...session.getActiveToolNames(), "codemode"]);
+    session.setActiveToolsByName([...session.getActiveToolNames(), "codemode"]);
 
     session.subscribe((ev) => {
       const run = st.currentRun;
@@ -762,13 +699,10 @@ export class Core {
       } else if (ev.type === "tool_execution_end") {
         const rec = st.toolOrder.get(ev.toolCallId);
         if (!rec) return;
-        rec.ms = ev.durationMs;
-        rec.isError = ev.isError;
         st.turnCalls++;
         if (ev.isError) {
           const content = (ev.result as { content?: { text?: string }[] } | undefined)?.content ?? [];
           const text = content.map((c) => (typeof c?.text === "string" ? c.text : "")).join("\n");
-          if (text) rec.error = text.slice(0, 500);
           const sig = `${rec.name}:${JSON.stringify(rec.args)}`;
           const seen = st.failedSigs.get(sig);
           if (seen) seen.count++;
@@ -776,10 +710,10 @@ export class Core {
           st.turnFailures++;
         }
         const written = (rec.args as { path?: unknown } | null)?.path;
-        if (!ev.isError && ws && (rec.name === "write" || rec.name === "edit") && typeof written === "string") {
+        if (!ev.isError && (rec.name === "write" || rec.name === "edit") && typeof written === "string") {
           const path = expandTilde(written, homedir());
           if (pathIsPrivate(path, { memoryDir: ws.memoryDir, stateDir: ws.memoryDir }, cwd)) {
-            void this.memoryWriter?.wrote(resolve(cwd, path)).then((result) => {
+            void this.memoryWriter.wrote(resolve(cwd, path)).then((result) => {
               if (result.conflict) this.post(t.id, "system", result.conflict, { wake: [botId] });
             });
           }
@@ -796,11 +730,8 @@ export class Core {
         }
         const msg = ev.message;
         if (msg.role !== "assistant") return;
-        const ms = msg.durationMs ?? 0;
         run.turns++;
-        run.modelMs += ms;
         for (const key of ["input", "output", "cacheRead", "cacheWrite"] as const) run.usage[key] += msg.usage[key];
-        run.turnUsage.push({ input: msg.usage.input, output: msg.usage.output, cacheRead: msg.usage.cacheRead, cacheWrite: msg.usage.cacheWrite, ms });
       }
     });
     return session;

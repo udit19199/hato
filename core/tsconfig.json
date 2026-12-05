@@ -17,7 +17,9 @@
   },
   "include": [
     "src/**/*.ts",
-    "bench/**/*.ts",
+    "bench/crew.ts",
+    "bench/group.ts",
+    "bench/perf.ts",
     "tests/**/*.ts",
     "bin/**/*.ts"
   ]

@@ -449,7 +449,7 @@ test("an overlapping slot is recorded as skipped_overlap", async () => {
   const routine = makeRoutine({ schedule: { kind: "every", minutes: 15 } });
   const calls: string[] = [];
   let release = () => {};
-  const fire = (item: Routine, at: Date): Promise<"ran" | "failed"> => {
+  const fire = (_: Routine, at: Date): Promise<"ran" | "failed"> => {
     calls.push(at.toISOString());
     return new Promise((resolve) => {
       release = () => resolve("ran");

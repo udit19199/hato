@@ -105,6 +105,7 @@ export type RoutineHost = {
   routines(): RoutineInfo[];
   setRoutine(id: string, enabled: boolean): void;
   runRoutine(id: string): void;
+  wake(): void;
 };
 
 export type ModelInfo = { id: string; name: string };
