@@ -14,7 +14,7 @@ The crew bench runs real bots against a real workspace and prints memory, tokens
 ## 2. Tests
 
 - `core/tests/`: `bots.test.ts`, `context.test.ts`, `control.test.ts`, `core.test.ts`, `memory-writes.test.ts`, `permissions.test.ts`, `routines.test.ts`, `server.test.ts`, `store.test.ts`.
-- `core/bench/`: the real and scripted runs. `crew.ts` is the real one; `faux-handoff.ts`, `faux-server.ts`, `handoff.ts`, `probe-exposure.ts`, `test-resume.ts` and the `learning/` folder cover cases a real run cannot force.
+- `core/bench/`: the real and scripted runs. `crew.ts` and `group.ts` run real bots on a real model; `perf.ts` measures start time, memory and socket speed on the scripted model. Cases a real run cannot force are tests in `core/tests/`.
 - `client/tests/`: `protocol.rs`, `model.rs`, `ui.rs`, `fake_core.rs` (a scripted socket) and `real_core.rs` (drives a real core).
 - Test hook: `HATO_SERVER_FAUX=1` registers an offline faux provider, so the server and the socket can be exercised without a network or a real model.
 
@@ -37,8 +37,7 @@ Rule: anything that reaches outside runs at most once; anything inside may be re
 
 - The core writes operational lines to stderr: `[server] …`, `[server] uncaught: …`, `[server] unhandled rejection: …`. It does not write message text.
 - The MCP server log is `<runs>/mcp.log`.
-- `save_draft` appends one JSON line per draft to `<runs>/drafts.jsonl`.
-- The core does not rotate logs. Under the SwiftUI app, stderr is the app's to keep.
+- The core does not rotate logs. The Rune client appends its stdout and stderr to `<state>/logs/core.log`.
 
 ## 5. Reading the state by hand
 
@@ -49,4 +48,4 @@ Rule: anything that reaches outside runs at most once; anything inside may be re
 ## 6. Known gaps
 
 - No backup job, no retention job, no log rotation (storage.md §5).
-- No crash-loop guard in the core; the SwiftUI app owns its child's restarts.
+- No crash-loop guard in the core. The Rune client starts it again on its next launch.

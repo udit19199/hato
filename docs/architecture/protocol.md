@@ -20,7 +20,7 @@ The core serves one local Unix socket. Every client uses it: the Rune client, th
 
 ## 3. Commands
 
-Seventeen commands.
+Twenty commands.
 
 | Command | Fields | Result |
 |---|---|---|
@@ -40,13 +40,16 @@ Seventeen commands.
 | `routines` | — | `RoutineInfo[]` |
 | `routine` | `routineId`, `enabled` | `null`. Unknown id is an error |
 | `routine_run` | `routineId` | `null`. Starts the routine now |
+| `wake` | — | `null`. The scheduler re-checks missed slots, for example after the Mac wakes (routines.md §4) |
+| `settings` | — | `SettingsInfo`: `{workspace, model, memory, stateDir, models}` |
+| `set` | `key` (`workspace`/`model`/`memory`), `value` | `SettingsInfo` after the change. The value is stored |
 | `events` | — | Subscribes this connection to the events below |
 
 `send`, `create`, `members`, `mode`, `routine` and `routine_run` act as the user. A bot's own app-control tools go through the same bodies with the bot as author (control.md §1).
 
 ## 4. Events
 
-Every event has `type` and `threadId`. Nine types, from the `CoreEvent` type and the `emit` function in [`core/src/core.ts`](../../core/src/core.ts).
+Every event has `type` and `threadId`. Eleven types, from the `CoreEvent` type and the `emit` function in [`core/src/core.ts`](../../core/src/core.ts).
 
 | `type` | Other fields | Meaning |
 |---|---|---|
@@ -57,6 +60,8 @@ Every event has `type` and `threadId`. Nine types, from the `CoreEvent` type and
 | `message` | `author`, `text`, `message?` | A message was appended. `message` is the stored `Message` |
 | `thread` | `thread?` | A thread changed. `thread` is the stored `Thread` |
 | `bots` | `threadId: ""`, `bots` | The bot list changed |
+| `routines` | `threadId: ""`, `routines` | The routine list or a switch changed |
+| `settings` | `threadId: ""`, `settings` | A setting changed |
 | `ask` | `bot`, `run`, `id`, `tool`, `input`, `toolKind` | A tool call waits for the user's answer |
 | `idle` | — | Nothing runs or waits in the thread |
 

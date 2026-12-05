@@ -23,8 +23,6 @@ Two more tools come from the bot file:
 
 | Tool | Kind | What it does |
 |---|---|---|
-| `message_bot({ to, text })` | act | Hands work to another bot in the same thread. At most 8 hand-offs per thread |
-| `save_draft({ to, channel, role_url, text })` | act | Appends a draft to `<runs>/drafts.jsonl` for the user to review. Sends nothing |
 
 ## 2. Reach
 

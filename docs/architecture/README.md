@@ -1,6 +1,6 @@
 # Hato architecture
 
-Status: built. Rewritten 4 Dec 2026 from the code in `core/`, `client/` and `hato/`. The code is the source of truth. `AGENTS.md` at the repo root holds the decisions; this folder explains the system as it is.
+Status: built. Rewritten 4 Dec 2026 from the code in `core/` and `client/`. The code is the source of truth. `AGENTS.md` at the repo root holds the decisions; this folder explains the system as it is.
 
 Hato is an app for custom bots. One Node core runs every bot in one process. Clients talk to it over a local Unix socket. Each user runs their own copy. There is no Hato server and no Hato account.
 
@@ -11,7 +11,7 @@ Each file owns one concern. Files link to each other instead of repeating.
 | # | File | Owns |
 |---|---|---|
 | 1 | [requirements.md](requirements.md) | Goals, non-goals, constraints, measured numbers |
-| 2 | [system.md](system.md) | Processes, components, paths, the SwiftUI app's stdio ops |
+| 2 | [system.md](system.md) | Processes, components, paths |
 | 3 | [protocol.md](protocol.md) | The control socket protocol: commands, events, types |
 | 4 | [runtime.md](runtime.md) | Routing, runs, sessions, hand-offs, limits, pi SDK use |
 | 5 | [context.md](context.md) | What a bot sees: identity, memory repo, state file, recall |
@@ -34,7 +34,6 @@ Each file owns one concern. Files link to each other instead of repeating.
 |---|---|
 | **Core** | The Node process started with `node core/src/server.ts`. It runs every bot on the pi SDK, owns the SQLite store and serves the control socket. |
 | **Client** | Any program talking to the core over the socket: the Rune client, the `hato` command, an outside agent. |
-| **SwiftUI app** | The earlier Mac client in `hato/`. It starts the core as its child and talks over stdio. The Rune client replaces it. |
 | **Bot** | A named agent defined by one file, `.agents/bots/<bot>.md`. |
 | **Thread** | One conversation: `direct` (one bot), `group` (several), `routine` or `task`. |
 | **Session** | One pi `AgentSession`: the model context of one bot in one thread. |
@@ -77,3 +76,4 @@ Each line is settled. A change needs a new line, not an edit.
 | D23 | 2026-12-04 | Rune is the UI: one Rust client for Mac and Linux; `client/` pins one commit of Rune (replaces D3) | One client codebase, pre-release Rune pinned | system.md |
 | D24 | 2026-12-04 | Code mode is on for every bot: 194 MB with it against 174 MB without (replaces the opt-in rule in requirements.md §7) | Scripts through code mode cost 20 MB and buy scriptable tool use | runtime.md |
 | D25 | 2026-12-04 | The first version is the app, the bots and the agent loop. Mail, calendar and iMessage are out (replaces D10, the iMessage part of D15, and build-plan steps 5 and 7) | Ship the loop first | requirements.md, build-plan.md |
+| D26 | 2026-12-05 | The SwiftUI app and the stdio mode are removed; the socket is the only interface (replaces the stdio parts of D5 and D22) | One way into the core | system.md, protocol.md |

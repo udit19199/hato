@@ -21,24 +21,19 @@ Proof is a command you ran and the output you read in this session. Every check 
 cd core && npm run check && npm test
 ```
 
-`npm run check` is `tsc --noEmit` over `src`, `bench`, `tests` and `bin`. `npm test` runs `node --test tests/`.
+`npm run check` is `tsc --noEmit` over `src`, `tests`, `bin` and the benches `crew.ts`, `group.ts` and `perf.ts`. `npm test` runs `node --test tests/`. The tests use pi's offline scripted model, so they need no network and no key: `tests/core.test.ts` builds `Core` directly, and `tests/server.test.ts` starts `src/server.ts` with `HATO_SERVER_FAUX=1` and drives it over the socket.
 
 Result: tsc exits 0 and the test run ends with `# fail 0` and every test passing. A failure names the test; read its assertion, fix the cause, rerun.
 
-## 2. Core: scripted model, no network
+## 2. Core: speed and memory, scripted model
 
 ```sh
-cd core
-node bench/faux-server.ts
-node bench/faux-handoff.ts
+cd core && node bench/perf.ts
 ```
 
-Both drive the real code against pi's offline faux provider, so they need no network, no key and no model.
+It starts the real core with the scripted model in temp folders, seven times, and prints a table of medians: start to socket, memory when idle and after 1, 5 and 20 replied threads, `hato create --wait` from a cold CLI, and snapshot and history times with 501 stored threads. It needs no network and no key.
 
-- `faux-server.ts` starts `src/server.ts` with `HATO_SERVER_FAUX=1` and checks the protocol: `ready`, `run_start`, streamed `delta`, `run_end` for the mentioned bot, the @mention hand-off, bots reported by key rather than name, `idle` after both runs, no error events, survival of a malformed `thread` op, and the per-bot session folder layout.
-- `faux-handoff.ts` builds `Core` directly and checks: two `message_bot` calls batched into one Robin run, hand-offs posted to the thread as `nami: ...`, drafts saved in order, hop count, members limiting mentions, a per-bot model, a clear unknown-model error, `setBots`, `stop`, the repeat-failure block, the three-bad-turn abort, and six failures in one turn followed by success.
-
-Result: each ends with `ALL PASS` and exits 0. A FAIL line names the behaviour; the check's subject is in `core/src/core.ts`.
+Result: the table, with start time and idle memory no worse than before the change. Quote both numbers before and after in the report.
 
 ## 3. Client: tests and lints
 
@@ -143,20 +138,6 @@ Needs: a provider the core can reach (default `relay/claude-haiku-5-5`, `HATO_MO
 Evidence in the folder: `events.jsonl`, `check-stdout.log`, `memory-git-log.txt`, plus the temp folder printed last.
 
 Result: PASS lines, exit 0, and the numbers quoted in the report: per-turn tokens sent and cache share, and the RSS line.
-
-## Older client: the SwiftUI app
-
-`hato/` is the earlier client, kept while `client/` replaces it. Use this section only when the change touches `hato/`.
-
-```sh
-xcodebuild -project hato.xcodeproj -scheme hato -configuration Release -derivedDataPath build build
-build/Build/Products/Release/Hato.app/Contents/MacOS/Hato --snapshot "$EVIDENCE/ui"
-bash scripts/check-core-chats.sh "$EVIDENCE/core-chats"
-```
-
-Snapshot mode renders the real SwiftUI views with fixture data off-screen and exits; it never orders a window, never activates and never starts the core. `check-core-chats.sh` compiles the app's own sources with `scripts/CoreChatsCheck.swift`, runs them in an isolated home against the real core, and prints `PASS: the core loaded all eleven bot files`. Both need the installed pi runtime under `~/Library/Application Support/Hato/pi` and the crew in `~/Hato`.
-
-Result: the PNGs opened and described, and the PASS line present.
 
 ## Evidence and cleanup
 

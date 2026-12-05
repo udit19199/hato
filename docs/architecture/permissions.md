@@ -22,7 +22,7 @@ Every tool call gets one kind, from the tool and its arguments, in code (`toolKi
 |---|---|
 | `read` | `read`, `grep`, `ls`, `find`, `list_bots`, `list_threads`, `read_thread`, `search_threads`, `codemode` |
 | `edit` | `write`, `edit`, `send_to_thread`, `create_thread`, `set_members`, `set_mode` |
-| `act` | `bash`, and any tool not named above, including `message_bot` and `save_draft` |
+| `act` | `bash`, and any tool not named above |
 
 MCP tools are `read` when the server marks the tool `readOnlyHint: true`, otherwise `act`.
 

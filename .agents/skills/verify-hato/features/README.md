@@ -5,7 +5,7 @@ Each note names the check that proves one area and the result to look for. Start
 | Change touches | Read |
 |---|---|
 | Threads, messages, modes, members, the wire | [threads.md](threads.md) |
-| @mentions, `message_bot`, hop limit, the failure guard | [handoffs.md](handoffs.md) |
+| @mentions, hop limit, the failure guard | [handoffs.md](handoffs.md) |
 | Routine files, the scheduler, the routines view | [routines.md](routines.md) |
 | Memory folder, state file, context assembly | [memory.md](memory.md) |
 | Client screens and scenes | [ui.md](ui.md) |

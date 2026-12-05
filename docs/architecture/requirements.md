@@ -87,9 +87,9 @@ Tested 28 Nov 2026 with two bots (Nami reads two job postings and hands the skil
 |---|---|---|
 | A bot always sees the full description of every tool it may use | With descriptions hidden behind a search step, Jinbei guessed arguments | Hidden: 28 model turns, 10 of 17 calls failed. Shown: 2-3 turns, 0 failed |
 | The bot file lists the MCP tools the bot may use (`hato.mcp`); nothing else is reachable | Tool descriptions are sent on every model turn | 14 tools 34.6 KB, 7 tools 23.9 KB per request; small task 35k → 27k tokens read |
-| A bot hands off by writing `@bot` in its reply; `message_bot` is the explicit tool | The model sometimes wrote "message sent" without calling the hand-off tool | Tool: 5 of 9 hand-offs arrived, 4 model turns. Reply: 10 of 10, 2 turns |
+| A bot hands off by writing `@bot` in its reply, not by calling a tool | The model sometimes wrote "message sent" without calling the hand-off tool | Tool: 5 of 9 hand-offs arrived, 4 model turns. Reply: 10 of 10, 2 turns |
 | MCP tools that change data run in order; read-only tools (`readOnlyHint`) run in parallel | Four writes to one scene at once were rejected ("changed too often") | Large task: 12 → 5 model turns, 252k → 90k tokens read, 128 s → 79 s (medians) |
-| An identical call that failed twice is not run a third time; a run stops after 3 turns of only failed calls | One run repeated the same failing calls 36 times | Covered by `core/bench/faux-handoff.ts` |
+| An identical call that failed twice is not run a third time; a run stops after 3 turns of only failed calls | One run repeated the same failing calls 36 times | Covered by `core/tests/core.test.ts` |
 | Every failed tool call keeps its error text in the run record | The cause of failures could not be found without it | — |
 | Code mode is on for every bot (D24; this replaces the earlier opt-in rule) | Scripts buy scriptable tool use for 20 MB | 194 MB with code mode, 174 MB without |
 

@@ -59,7 +59,7 @@ End with a 5-line brief.
 4. Otherwise it updates the thread's members and mode from the file, closes the open episode, opens a new one with the last 3 messages as carry-over, and posts the body as a `routine_prompt` from the user. The lead and any mentioned bots run.
 5. When the thread is idle the outcome is `ran`, or `failed` if any run reported an error.
 
-Routines fire only while the core runs. At start, on `wake` (the SwiftUI app sends it when the Mac wakes) and after every tick, the scheduler looks for slots between the last one and now. All but the newest are recorded as `missed`; the newest runs if it is within `catch_up_hours`, otherwise it is `missed` too. At most 100 missed slots are examined per routine. So a Mac asleep all night runs the 08:00 sweep once when the core starts at 09:30, and does not run a 02:00 check at 14:00.
+Routines fire only while the core runs. At start, on the socket's `wake` command (a client sends it when the Mac wakes) and after every tick, the scheduler looks for slots between the last one and now. All but the newest are recorded as `missed`; the newest runs if it is within `catch_up_hours`, otherwise it is `missed` too. At most 100 missed slots are examined per routine. So a Mac asleep all night runs the 08:00 sweep once when the core starts at 09:30, and does not run a 02:00 check at 14:00.
 
 ## 5. Unattended rules
 
@@ -67,7 +67,7 @@ Every routine run is unattended and uses the file's `mode`. A call that would as
 
 ## 6. Running one now
 
-`routine_run` (socket) or `routine_run` (stdio op) runs a routine immediately, outside its schedule. A thread started that way runs the same steps as §4.
+The socket's `routine_run` runs a routine immediately, outside its schedule. A thread started that way runs the same steps as §4.
 
 ## 7. Dreaming
 

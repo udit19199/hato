@@ -7,12 +7,11 @@ Hato is an app for custom bots. A bot is a Markdown file. One Node process, the 
 - `core/` — the Node process. It runs each bot as a pi session (`@earendil-works/pi-coding-agent`), loads bot files from a workspace, keeps threads and messages in a SQLite store, schedules routines, and serves the socket at `<state>/control.sock`. The socket commands are in `core/src/socket.ts`.
 - `client/` — the Rust client on the Rune UI framework, for Mac and Linux. Rune is pre-release, so `Cargo.toml` pins one revision of it.
 - `core/bin/hato.ts` — a command client for the same socket, for terminal use and scripts.
-- `hato/` and `hato.xcodeproj` — the earlier SwiftUI client for Mac. `client/` replaces it.
 - A workspace is the folder the core reads: `.agents/bots/<bot>.md`, `.agents/skills/<skill>/SKILL.md`, `.agents/mcp.json`, `.agents/hato/routines/<routine>.md`, `.agents/state/<bot>.md` and the `memory/` folder.
 
 ## Run the core from source
 
-Needs Node 22.19 or later and pi's agent files: `models.json` and `auth.json` with a provider signed in. The SwiftUI client keeps them in `~/Library/Application Support/Hato/pi/agent/`.
+Needs Node 22.19 or later and pi's agent files: `models.json` and `auth.json` with a provider signed in. By default the core reads them from its state folder; on a Mac it uses `~/Library/Application Support/Hato/pi/agent/` when that folder holds a `models.json`.
 
 ```sh
 cd core
@@ -25,7 +24,7 @@ node src/server.ts --state "$STATE" --workspace "$HOME/Hato" --model relay/claud
   --sessions "$STATE/sessions" --runs "$STATE/runs"
 ```
 
-With `--model`, `--state` and a workspace, the core starts on its own: it loads the workspace's bot files, watches the folder for changes, and serves `<state>/control.sock`.
+The core loads the workspace's bot files, watches the folder for changes, and serves `<state>/control.sock`. The socket is the only way in.
 
 ## Run the client
 
@@ -85,15 +84,14 @@ The body text above is the bot's instructions; write it for your own bot. A file
 ```sh
 cd core
 npm run check && npm test
-node bench/faux-server.ts
-node bench/faux-handoff.ts
+node bench/perf.ts
 cd ../client
 cargo test
 cargo clippy --all-targets -- -D warnings
 cargo run -p hato -- --snapshot target/verify
 ```
 
-The two bench scripts run the real core and core logic against pi's offline scripted model, so they need no network and no key. The snapshot run renders the client's screens off-screen into PNGs and `tree.txt` under `target/verify`; open them to look at the UI.
+The tests and `perf.ts` run the real core against pi's offline scripted model, so they need no network and no key. `perf.ts` prints start time, memory and socket speed. The snapshot run renders the client's screens off-screen into PNGs and `tree.txt` under `target/verify`; open them to look at the UI.
 
 The crew run uses real bots and a real model, and takes minutes. It needs the
 three bot files `luffy.md`, `nami.md` and `jinbei.md` in the workspace's

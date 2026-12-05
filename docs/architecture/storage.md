@@ -48,7 +48,6 @@ The workspace and the memory repo are the user's. The core reads and watches the
 | `<state>/hato.db`, `-wal`, `-shm` | The store (§1) |
 | `<state>/control.sock` | The control socket |
 | `<runs>/agent/` | pi's agent dir |
-| `<runs>/drafts.jsonl` | One line per `save_draft` |
 | `<runs>/mcp.log` | The MCP server log |
 | `<sessions>/` | pi session files, one JSONL per (thread, bot, episode); see runtime.md §4 |
 

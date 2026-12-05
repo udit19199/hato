@@ -48,7 +48,7 @@ You are Mail. You keep the inbox at zero without the user reading it.
 | `model` | — | `"provider/model"`, or `"inherit"` for the core default |
 | `hato.model` | core default | `"provider/model"`, overrides the core default for this bot |
 | `hato.thinking` | `off` | `off`, `minimal`, `low`, `medium`, `high` or `xhigh` |
-| `hato.tools` | pi's built-ins | The tool names the bot gets. Built-in names are `read`, `bash`, `edit`, `write`, `ls`, `grep`, `find`, `powershell`; `message_bot` and `save_draft` are Hato's |
+| `hato.tools` | pi's built-ins | The tool names the bot gets. Built-in names are `read`, `bash`, `edit`, `write`, `ls`, `grep`, `find`, `powershell` |
 | `hato.mcp` | `{}` | Server name to the tool names of that server the bot may use. Every other tool of the server stays hidden |
 | `hato.skills` | `[]` | Skill folder names under `.agents/skills/` |
 | `hato.mentions` | `[]` | Extra names that wake the bot, besides its id. Matched case-insensitive |
@@ -67,9 +67,8 @@ The loader is [`core/src/bots.ts`](../../core/src/bots.ts). A file with only `na
 
 ## 4. Loading
 
-- **Standalone core:** it reads every `.md` file in the bots folder at start and watches the folder. A change reloads the folder after 300 ms.
-- **Under the SwiftUI app:** the app sends a `bots` op with the file paths (system.md §4).
-- Each file is read and checked. An error names the file and the field: `bot file <path>: <field>: <message>`. A file that fails for the first time drops that bot only; a bot that loaded before keeps its last good definition until the file parses again. The others load, and an `error` event carries the message.
+- The core reads every `.md` file in the bots folder at start and watches the folder. A change reloads the folder after 300 ms.
+- Each file is read and checked. An error names the file and the field: `bot file <path>: <field>: <message>`. A file that fails for the first time drops that bot only; a bot that loaded before keeps its last good definition until the file parses again. The others load, and an `error` line on stdout carries the message (system.md §4).
 - A changed bot file applies from its next run. Its sessions are disposed at once when idle, or after the current run. An unknown bot in a thread is an error for that bot's run; the thread and its history stay.
 
 ## 5. Other tools

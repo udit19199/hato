@@ -22,7 +22,7 @@ untrusted content (web results, tool output, files a bot reads, MCP results)
 ```
 
 - **The model is untrusted.** Every effect passes the gate in code ([permissions.md](permissions.md), [`core/src/permissions.ts`](../../core/src/permissions.ts)). No prompt decides a permission.
-- **The socket is the only door to the core.** `<state>/control.sock`, mode 0600, no network port. Clients are local programs the user runs. The stdio path exists only when the core is the child of the SwiftUI app.
+- **The socket is the only door to the core.** `<state>/control.sock`, mode 0600, no network port. Clients are local programs the user runs.
 - **Workspace files are the user's**, not the core's. The core reads and watches them.
 
 ## 3. Prompt injection

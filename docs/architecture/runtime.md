@@ -6,9 +6,9 @@ How an input becomes runs, how runs use pi, and how bots work together.
 
 | Input | From | Thread |
 |---|---|---|
-| User message | Socket `send`/`create`, stdio `post` | The given thread |
+| User message | Socket `send`/`create` | The given thread |
 | Routine fire | The scheduler (routines.md) | The routine's thread, new episode |
-| Hand-off | `@bot` in a bot's reply, `message_bot`, `send_to_thread` or `create_thread` | The same thread, or another one |
+| Hand-off | `@bot` in a bot's reply, `send_to_thread` or `create_thread` | The same thread, or another one |
 | Hand-off result | A hand-off's target thread went idle | The sender's thread |
 
 ## 2. Who answers
@@ -45,7 +45,7 @@ The repeat guard keys on the exact tool name and JSON arguments, per run. It cov
 ## 4. Sessions and episodes
 
 - A session is one bot's `AgentSession` in one thread. Bots in a thread have separate sessions; the same bot in three threads has three sessions.
-- A session's store is a pi JSONL file: `<sessions>/<thread>` for a one-bot thread, `<sessions>/<thread>-<bot>` for a multi-bot thread, and `-e<n>` appended when the thread is in episode n greater than 1. The core opens it with `SessionManager.continueRecent(cwd, dir)`.
+- A session's store is a pi JSONL file in `<sessions>/<thread>-<bot>`, with `-e<n>` appended when the thread is in episode n greater than 1. The core opens it with `SessionManager.continueRecent(cwd, dir)`.
 - Compaction is pi's, enabled in the server's `SettingsManager`. It happens inside one session and does not close the episode.
 - Sessions are disposed after 10 minutes idle (`SESSION_IDLE_MS`), or least recently used first when more than 24 are live (`LIVE_SESSIONS`); the check runs every 60 seconds. A disposed session reopens from its JSONL on the next run.
 - A bot whose file changed gets its sessions disposed: at once when idle, after the current run when busy.
@@ -59,12 +59,12 @@ Each session is created with:
 
 | Option | Value |
 |---|---|
-| `cwd` | The thread's folder, the workspace by default |
+| `cwd` | The workspace |
 | `agentDir` | `<runs>/agent` |
 | `model`, `thinkingLevel` | The bot's model or the core default; `hato.thinking`, default `off` |
 | `modelRuntime` | The core's one runtime |
-| `resourceLoader` | The workspace `AGENTS.md` (first 4,096 bytes, the only context file), the bot's skills and the thread's skill paths, no prompt templates |
-| `customTools` | `message_bot` and `save_draft` when the bot lists them, plus the app-control tools when a store exists |
+| `resourceLoader` | The workspace `AGENTS.md` (first 4,096 bytes, the only context file), the bot's skills, no prompt templates |
+| `customTools` | The app-control tools |
 | `sessionManager` | `continueRecent` on the session folder (§4) |
 | `settingsManager` | Compaction on |
 
@@ -83,14 +83,12 @@ Tool selection depends on the bot file:
 - `before_agent_start`: the bot's instructions (plus a list of the other bots and how to mention them), the fixed rules text, and the context sections (context.md §2).
 - `tool_call`: the never-allowed check, the repeat guard, the shared-thread blocks, the mode decision and the ask (permissions.md).
 - `turn_start`: MCP write ordering.
-- `before_provider_request`: records the size of the tool declarations on the session's first request.
 
 ## 6. Hand-offs and messages to other threads
 
 | Way | Where the work runs |
 |---|---|
 | `@bot` in a bot's reply | The mentioned member, in the same thread |
-| `message_bot` | The named bot, in the same thread, even when it is not a member |
 | `send_to_thread` | Another thread, as the sending bot |
 | `create_thread` | A new `task` thread under the caller, with the given bots |
 
@@ -104,13 +102,10 @@ Tool selection depends on the bot file:
 
 | Tool | On when | Kind |
 |---|---|---|
-| `list_bots`, `list_threads`, `read_thread`, `search_threads`, `send_to_thread`, `create_thread`, `set_members`, `set_mode` | A store exists, for every bot | read or edit (control.md §1) |
-| `message_bot`, `save_draft` | The bot's `hato.tools` lists them | `act` |
+| `list_bots`, `list_threads`, `read_thread`, `search_threads`, `send_to_thread`, `create_thread`, `set_members`, `set_mode` | Every bot | read or edit (control.md §1) |
 | pi built-ins (`read`, `write`, `edit`, `bash`, `ls`, `grep`, `find`) | Per `hato.tools` (§5) | per permissions.md §2 |
 | MCP tools | Listed in `hato.mcp` | `read` when `readOnlyHint`, else `act` |
 | `codemode` | Every session | `read` |
-
-`save_draft` appends one draft to `<runs>/drafts.jsonl` and returns its number; it sends nothing.
 
 ## 8. Events
 
