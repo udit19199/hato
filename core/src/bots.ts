@@ -1,12 +1,11 @@
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
-import type { Mode } from "./domain.ts";
+import { isMode, type Mode } from "./domain.ts";
 
 type Thinking = "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
 
 const THINKING: readonly unknown[] = ["off", "minimal", "low", "medium", "high", "xhigh"];
-const MODES: readonly unknown[] = ["supervised", "auto", "full"];
 const BODY_CAP = 8192;
 
 export type Bot = {
@@ -43,7 +42,7 @@ export function loadBot(path: string): Bot {
   if (typeof hato !== "object" || Array.isArray(hato)) fail("hato", "expected a map");
   const instructions = body.trim();
   if (Buffer.byteLength(instructions) > BODY_CAP) fail("body", "longer than 8 KB; move detail into a skill");
-  if (hato.max_mode !== undefined && !MODES.includes(hato.max_mode)) fail("hato.max_mode", "expected supervised, auto or full");
+  if (hato.max_mode !== undefined && !isMode(hato.max_mode)) fail("hato.max_mode", "expected supervised, auto or full");
   if (hato.thinking !== undefined && !THINKING.includes(hato.thinking)) fail("hato.thinking", `expected one of ${THINKING.join(", ")}`);
   const mcp = hato.mcp ?? {};
   if (typeof mcp !== "object" || mcp === null || Array.isArray(mcp) || Object.values(mcp).some((tools) => !Array.isArray(tools) || tools.some((tool) => typeof tool !== "string"))) {

@@ -1,6 +1,7 @@
 import type { Readable, Writable } from "node:stream";
 import { createInterface } from "node:readline";
 import { connectCore, type Connection } from "./client.ts";
+import { errorText } from "./format.ts";
 import { tools, type InputSchema } from "./mcp-tools.ts";
 
 type Id = string | number | null;
@@ -29,7 +30,6 @@ function validate(schema: InputSchema, args: Record<string, unknown>): string | 
 const toolResult = (text: string, isError = false): Response => ({ result: { content: [{ type: "text", text }], isError } });
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const failure = (code: number, message: string): Response => ({ error: { code, message } });
-const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 async function callTool(socketPath: string, params: unknown, open: Open): Promise<Response> {
   if (!isObject(params)) return failure(-32602, "Params must be an object.");

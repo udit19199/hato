@@ -1,7 +1,7 @@
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type, type TSchema, type Static } from "typebox";
-import type { Audience, Author, ControlHost, Message, Mode, SearchHit, Thread, ThreadKind } from "./domain.ts";
-import { formatBots, formatSearch, formatThreads, messageLine } from "./format.ts";
+import { isMode, type Audience, type Author, type ControlHost, type Message, type Mode, type SearchHit, type Thread, type ThreadKind } from "./domain.ts";
+import { errorText, formatBots, formatSearch, formatThreads, messageLine } from "./format.ts";
 import { MODE_RANK } from "./permissions.ts";
 
 export type ControlCaller = { botId: string; threadId: string };
@@ -81,7 +81,7 @@ export function setMembers(host: ControlHost, input: { threadId: string; add?: s
 export function setMode(host: ControlHost, input: { threadId: string; mode: string; caller?: ControlCaller }): Thread {
   const thread = checkReach(host, findThread(host, input.threadId), input.caller);
   const mode = input.mode;
-  if (mode !== "supervised" && mode !== "auto" && mode !== "full") throw new Error(`Unknown mode "${mode}". Use supervised, auto or full.`);
+  if (!isMode(mode)) throw new Error(`Unknown mode "${mode}". Use supervised, auto or full.`);
   const callerThread = input.caller && host.store.thread(input.caller.threadId);
   if (callerThread && MODE_RANK[mode] > MODE_RANK[callerThread.mode]) throw new Error(`"${mode}" is broader than this chat's mode "${callerThread.mode}".`);
   return host.store.setMode(thread.id, mode);
@@ -114,7 +114,7 @@ function tool<P extends TSchema>(name: string, description: string, parameters: 
       try {
         return result(run(params as Static<P>), false);
       } catch (err) {
-        return result(err instanceof Error ? err.message : String(err), true);
+        return result(errorText(err), true);
       }
     },
   });

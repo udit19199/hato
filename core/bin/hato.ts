@@ -1,4 +1,5 @@
 import { connectCore, defaultSocketPath, sendAndWait } from "../src/client.ts";
+import { errorText } from "../src/format.ts";
 
 const USAGE =
   "usage: hato bots | settings | set <workspace|model|memory> <value> | threads [query] | read <thread> | search <query> | send <thread> <text> [--wait] | create <bot[,bot]> <text> [--title t] [--wait] | members <thread> [--add a,b] [--remove c] | mode <thread> <mode> | events";
@@ -65,6 +66,6 @@ async function main(): Promise<void> {
 try {
   await main();
 } catch (err) {
-  console.error(err instanceof Error ? err.message : String(err));
+  console.error(errorText(err));
   process.exit(1);
 }

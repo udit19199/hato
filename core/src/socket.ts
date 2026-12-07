@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import { createInterface } from "node:readline";
 import { SETTING_KEYS, type AskAnswer, type ControlHost } from "./domain.ts";
 import { createThread, listThreads, readThread, searchThreads, sendToThread, setMembers, setMode } from "./control.ts";
+import { errorText } from "./format.ts";
 
 type Request = {
   id?: number;
@@ -122,7 +123,7 @@ export function serveControl(host: ControlHost, socketPath: string, onError: (er
       try {
         result = run(host, req);
       } catch (err) {
-        return reply({ id: req.id, ok: false, error: err instanceof Error ? err.message : String(err) });
+        return reply({ id: req.id, ok: false, error: errorText(err) });
       }
       reply({ id: req.id, ok: true, result });
       if (req.cmd === "events") unsubscribe = host.subscribe((event) => reply({ event }));

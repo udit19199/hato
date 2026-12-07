@@ -5,6 +5,7 @@ import { ModelRuntime, type McpServerConfig } from "@earendil-works/pi-coding-ag
 import { Core, type Workspace } from "./core.ts";
 import { loadBot, type Bot } from "./bots.ts";
 import type { SettingKey, SettingsInfo } from "./domain.ts";
+import { errorText } from "./format.ts";
 import { expandTilde } from "./permissions.ts";
 import { loadRoutines, Scheduler, type Routine } from "./routines.ts";
 import { claimSocket, serveControl } from "./socket.ts";
@@ -21,7 +22,6 @@ function fail(message: string): never {
 }
 const log = (msg: string) => console.error(`[server] ${msg}`);
 const report = (message: string) => process.stdout.write(`${JSON.stringify({ ev: "error", message })}\n`);
-const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 const stateRoot = argValue("--state") ?? defaultStateDir();
 const socketPath = join(stateRoot, "control.sock");

@@ -1,4 +1,6 @@
-export type Mode = "supervised" | "auto" | "full";
+export const MODES = ["supervised", "auto", "full"] as const;
+export type Mode = (typeof MODES)[number];
+export const isMode = (value: unknown): value is Mode => MODES.includes(value as Mode);
 export type ToolKind = "read" | "edit" | "act";
 export type ThreadKind = "direct" | "group" | "routine" | "task";
 export type Audience = "private" | "shared";

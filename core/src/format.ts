@@ -1,5 +1,7 @@
 import type { Author, BotInfo, Message, SearchHit, Thread } from "./domain.ts";
 
+export const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
 function authorName(author: Author): string {
   return author.kind === "bot" ? author.botId : author.kind;
 }

@@ -16,6 +16,7 @@ import type { Model } from "@earendil-works/pi-ai/compat";
 import type { Bot } from "./bots.ts";
 import { contextSections, hatoRules, pathIsPrivate } from "./context.ts";
 import { controlTools } from "./control.ts";
+import { errorText } from "./format.ts";
 import type { Ask, AskAnswer, Author, BotInfo, ControlEvent, ControlHost, Message, MessageKind, RoutineHost, RoutineInfo, SettingsHost, SettingsInfo, Store, ToolKind } from "./domain.ts";
 import { createMemoryWriter } from "./memory-writes.ts";
 import { capMode, decide, expandTilde, FILE_TOOLS, neverAllowed, refusedSummary, toolKind } from "./permissions.ts";
@@ -137,7 +138,6 @@ export class Core {
   private readonly returns: PendingReturn[] = [];
   private readonly asks = new Map<string, { ask: Ask; resolve: (answer: AskAnswer) => void }>();
   private memoryWriter: { wrote(file: string): Promise<{ committed: boolean; conflict?: string }> };
-  private lastStored?: Message;
   private readonly sweeper: NodeJS.Timeout;
   private running = 0;
   private readonly slotWaiters: (() => void)[] = [];
@@ -291,13 +291,13 @@ export class Core {
       if (lead && this.mentioned([...this.bots.keys()], author, input.text).length === 0) wake = [lead];
     }
     this.emit({ kind: "thread", thread: stored.id });
-    const seq = this.post(stored.id, author, input.text, { wake, kind: input.from ? "handoff" : "chat" });
-    if (input.from) this.returns.push({ target: stored.id, from: input.from, afterSeq: seq, firstRun: this.runs.length, wake: input.wake !== false });
+    const posted = this.post(stored.id, author, input.text, { wake, kind: input.from ? "handoff" : "chat" });
+    if (input.from) this.returns.push({ target: stored.id, from: input.from, afterSeq: posted.seq, firstRun: this.runs.length, wake: input.wake !== false });
     const started = wake.some((id) => {
       const st = t.bots.get(id);
       return st?.phase === "scheduled" || st?.pendingWake === true;
     });
-    return { message: this.lastStored!, started };
+    return { message: posted.message, started };
   }
 
   private settleReturns(t: ThreadState): void {
@@ -407,7 +407,7 @@ export class Core {
     this.denyAsks(threadId, "The chat was deleted.");
   }
 
-  post(threadId: string, author: string, text: string, opts: { wake?: string[]; kind?: MessageKind } = {}): number {
+  post(threadId: string, author: string, text: string, opts: { wake?: string[]; kind?: MessageKind } = {}): { message: Message; seq: number } {
     const t = this.thread(threadId);
     const msg: ThreadMessage = { seq: ++t.lastSeq, author, text };
     t.messages.push(msg);
@@ -417,7 +417,7 @@ export class Core {
       t.chain = { runs: 0 };
     }
     const stored: Author = author === "user" || author === "system" ? { kind: author } : { kind: "bot", botId: author };
-    const message = (this.lastStored = this.opts.store.addMessage({ threadId, author: stored, text, kind: opts.kind }));
+    const message = this.opts.store.addMessage({ threadId, author: stored, text, kind: opts.kind });
     this.emit({ kind: "message", thread: threadId, author, text, message });
     let targets = opts.wake;
     if (!targets) {
@@ -425,7 +425,7 @@ export class Core {
       t.hops += targets.length;
     }
     for (const id of targets) this.wake(t, id);
-    return msg.seq;
+    return { message, seq: msg.seq };
   }
 
   private botState(t: ThreadState, botId: string): BotThreadState {
@@ -482,7 +482,7 @@ export class Core {
         if (!st.pendingWake) break;
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = errorText(err);
       if (st.currentRun) {
         st.currentRun.error = message;
       } else {
@@ -513,7 +513,7 @@ export class Core {
     try {
       await session.prompt(prompt);
     } catch (err) {
-      run.error = err instanceof Error ? err.message : String(err);
+      run.error = errorText(err);
     }
     clearTimeout(timer);
     st.lastUsed = Date.now();

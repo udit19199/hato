@@ -1,7 +1,8 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
-import type { Mode, RoutineOutcome, Store } from "./domain.ts";
+import { isMode, type Mode, type RoutineOutcome, type Store } from "./domain.ts";
+import { errorText } from "./format.ts";
 
 export type Schedule =
   | { kind: "cron"; cron: string; tz: string }
@@ -129,8 +130,6 @@ function stepCron(cron: Cron, from: number, tz: string, dir: 1 | -1): number | u
   return undefined;
 }
 
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
 function needString(value: unknown, field: string, fail: Fail): string {
   if (typeof value !== "string" || value === "") fail(field, "expected a string");
   return value;
@@ -147,7 +146,7 @@ function loadSchedule(raw: unknown, fail: Fail): Schedule {
     try {
       parseCron(cron);
     } catch (error) {
-      fail("hato.schedule.cron", messageOf(error));
+      fail("hato.schedule.cron", errorText(error));
     }
     const tz = needString(schedule.tz, "hato.schedule.tz", fail);
     try {
@@ -193,7 +192,7 @@ export function loadRoutine(path: string): Routine {
   const lead = fields.lead ?? bots[0];
   if (typeof lead !== "string" || !bots.includes(lead)) fail("hato.lead", "must be one of hato.bots");
   const mode = fields.mode ?? "auto";
-  if (mode !== "supervised" && mode !== "auto" && mode !== "full") fail("hato.mode", "expected supervised, auto or full");
+  if (!isMode(mode)) fail("hato.mode", "expected supervised, auto or full");
   const catchUpHours = fields.catch_up_hours ?? 6;
   if (typeof catchUpHours !== "number" || !Number.isFinite(catchUpHours) || catchUpHours < 0) fail("hato.catch_up_hours", "expected a non-negative number");
   const notify = fields.notify ?? "none";
@@ -215,7 +214,7 @@ export function loadRoutines(dir: string): { routines: Routine[]; errors: string
     try {
       routines.push(loadRoutine(join(dir, name)));
     } catch (error) {
-      errors.push(messageOf(error));
+      errors.push(errorText(error));
     }
   }
   return { routines, errors };
