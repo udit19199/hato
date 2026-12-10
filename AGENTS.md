@@ -22,6 +22,7 @@ An app for custom bots, built as a server and its clients.
 - The edge is least memory, fastest bots and tightest security of any bot app. A change to the core reports its effect on memory and tokens per turn.
 - Access is a mode per thread (`supervised`, `auto`, `full`; default `full`), not a feature to advertise.
 - Tool rules from tests: bots see full tool descriptions, a bot file lists its MCP tools (`hato.mcp`), a hand-off is an `@bot` mention in the reply, MCP writes run in order and reads in parallel, repeated failing calls are cut off. Numbers: `docs/architecture/requirements.md` sections 6 and 7.
+- Handoff reply filtering uses the in-memory thread sequence returned by `Core.post`. The store sequence can differ after a reload.
 - Code mode is on for every bot (4 Dec 2026; `docs/architecture/README.md` D24).
 - Web access for bots is the model's built-in web search only.
 - UI direction: the Grok Bot layout, with craft after Emil Kowalski.
