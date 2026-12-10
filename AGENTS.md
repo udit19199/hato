@@ -4,15 +4,17 @@ An app for custom bots, built as a server and its clients.
 
 - **Core** (`core/`, TypeScript on the pi SDK): one Node process that runs every bot, owns all state and serves a local Unix socket. Start it alone with `node core/src/server.ts`; every flag (`--state`, `--workspace`, `--model`, `--memory`, `--models`, `--auth`, `--sessions`, `--runs`) is optional and beats the stored setting. Workspace, model and memory folder are settings in the store, read and changed over the socket (`settings`, `set`).
 - **Clients** talk to the core over that socket: the Rune client (`client/`, Rust, Mac and Linux), the `hato` command (`core/bin/hato.ts`) and any outside agent. The socket commands are in `core/src/socket.ts`; a client can do nothing the socket cannot.
-- **Bots** are the workspace's `.agents/bots/<bot>.md` files; the core loads and watches them. Skills live in `.agents/skills/`, MCP servers in `.agents/mcp.json`, routines in `.agents/hato/routines/`.
+- **Bots** are the workspace's `.agents/bots/<bot>.md` files; the core loads and watches them. The user-facing noun is **bots**. Skills live in `.agents/skills/`, MCP servers in `.agents/mcp.json`, routines in `.agents/hato/routines/`.
 
 `docs/architecture/` holds the design; where it disagrees with this file, this file wins. Global coding rules apply (see the home directory AGENTS.md).
 
 ## Decisions
 
+- **Product**: Hato (locked 1 Dec 2026) replaces Grok Bot.
 - **pi is the core's harness** (locked 4 Dec 2026). Same bots, Haiku through Relay: the pi core used 194 MB and sent 5.5k tokens a turn with 99% read from cache; OpenCode's SDK 2.4.4 used 524 MB and sent 14.3k. The hand-off, memory and prompt code was Hato's own on both, so OpenCode saved no code. Compaction, sessions, retries and MCP come from pi and are not rebuilt.
 - **Rune is the UI** (4 Dec 2026): one Rust client for Mac and Linux. Rune is pre-release, so `client/` pins one commit of it.
 - **Hato owns its code**: routing, memory, permissions and routines live in the core, not in third-party plugins.
+- **Secrets**: provider keys stay outside bot processes.
 - **Operable by agents**: every action goes through the socket, and the client gives every control a role and a label.
 - **First version**: the app, the bots and the agent loop. Mail, calendar and iMessage are out.
 - Open standards and bring-your-own inference: bot files use the common frontmatter plus one `hato:` key; never assume Relay is the provider. Local only: no Hato server or account.
